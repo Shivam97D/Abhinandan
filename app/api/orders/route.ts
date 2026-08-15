@@ -114,6 +114,7 @@ export async function POST(req: NextRequest) {
           tokenNumber,
           orderId: order.id,
           status: tokenStatus,
+          source: "customer",
           total,
           paymentMethod: isCounterPending ? null : paymentMethod,
           items: order.items.map((it) => ({

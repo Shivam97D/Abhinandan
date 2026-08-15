@@ -264,3 +264,124 @@
 - **Behavior now:** single device never false-logs-out; a genuine second-device login still kicks the first device (its stored token no longer matches the rotated DB token).
 - **Commands run:** `npx tsc --noEmit` (clean). Local dev (:3002) hot-reloaded the fix.
 - **Status:** DONE (code) — production redeploy pending user confirmation.
+
+---
+
+### [2026-07-03] P15 — Single-session for all staff + reliable token sync + direct thermal printing
+- **Prompt:** Single-login = one active session per account (device-agnostic), must cover the POS/server account; different accounts can be logged in simultaneously; admin exempt. Deploy. Also: HOP-H58 58mm USB ESC/POS printer connected to the Mac — format bill for 58mm and print directly without the print dialog every time.
+- **Auth reliability fix (root cause of the reported false logouts):**
+  - `app/api/auth/session/route.ts` — now authenticates via the Bearer access token from the client (falls back to cookie), so login-time token sync no longer depends on cookie propagation. Extended enforcement from owner-only to owner/section_manager/snacks_staff (updateMany).
+  - `app/login/page.tsx` — sends `Authorization: Bearer <access_token>`; clears localStorage token on failed sync; registers session for all staff roles (not just owner).
+  - `middleware.ts` — `/api/auth/session` added to public allowlist (self-authenticates via Bearer).
+  - `hooks/useSessionGuard.ts` — enforces for any account with a DB token (admin exempt).
+  - `app/serving/page.tsx` — added useSessionGuard (manager now covered).
+  - Immediate relief applied live: cleared owner sessionToken via Supabase REST so the deployed guard skips the check until next login.
+- **Direct thermal printing:**
+  - `lib/escpos.ts` — WebUSB + ESC/POS module: connect/remember printer (getGrantedPrinter/requestPrinter), printBytes (chunked), buildReceipt formatted for 58mm (32 chars/line, Rs. amounts, feed+cut).
+  - `app/counter/page.tsx` — `doPrint()` prints directly to the connected USB printer (silent, no dialog) with browser-print fallback; "Connect printer" button in header (one-time grant, auto-reconnects, prints a test ticket); HTML fallback @page switched to 58mm.
+- **Commands run:** `npx tsc --noEmit` (clean) · `next lint` (pre-existing warnings only) · `npm run build` (success).
+- **Notes:** WebUSB = Chromium desktop (Chrome/Edge) + Android Chrome; Safari/Firefox use the browser-print fallback. Printer connects to one machine (the counter); customer/mobile bills are shared, counter prints.
+- **Status:** DONE (code) — deploying to production.
+
+---
+
+### [2026-07-03] P16 — Fix intermittent 401 on placing orders (Supabase token-refresh race)
+- **Prompt:** Screenshot — placing a counter order shows "Could not place order: Authentication required".
+- **Diagnosis (Vercel runtime logs):** After login, Next fires ~8 concurrent nav prefetches (/dashboard,/counter,/menu,/orders,/reports,/serving,/settings,/staff). Each ran the middleware's getUser() (introduced during security hardening), which refreshes the Supabase access token. The concurrent refreshes race the refresh-token rotation and CLEAR the session; afterwards every authed API call (/api/tokens, /api/orders/counter) returns 401 from middleware. Public routes (menu/settings/users-me) kept working, confirming it was the auth session, not the routes.
+- **Files edited:**
+  - `middleware.ts` — skip auth work for Next.js prefetch requests (purpose/sec-purpose/next-router-prefetch), but ONLY for non-/api paths so a forged prefetch header can't bypass API authorization.
+  - `app/api/users/me/route.ts` — use getSession() (local read, no refresh/rotation) instead of getUser(), so the session guard's frequent polling no longer competes for token refresh.
+- **Commands run:** `npx tsc --noEmit` (clean) · `npm run build` (success) · deployed to production · verified `/api/tokens` + forged prefetch header still returns 401 (bypass closed).
+- **Status:** DONE (deployed).
+
+---
+
+### [2026-07-03] P17 — Printer: fix double print dialog + surface WebUSB errors
+- **Prompt:** Connected printer via button, but placing an order opened the browser PDF-save dialog TWICE and only offered "Save as PDF" (no direct print).
+- **Cause:** WebUSB direct print failed (macOS holds USB printer-class devices) so it fell back to the HTML browser-print window; that window's onload path AND an 800ms fallback timer BOTH called win.print() (double dialog); and no printer was installed in macOS so only Save-as-PDF was available.
+- **Files edited:** `app/counter/page.tsx` — printBill now prints exactly once (guard flag); connectPrinter runs a test print and reports the exact success/failure message so we can diagnose the WebUSB error.
+- **Commands run:** `npx tsc --noEmit` (clean) · `npm run build` (success) · deployed to production.
+- **Next:** get the exact WebUSB error from the Mac; recommend the reliable Mac path = install HOP-H58 in macOS + Chrome `--kiosk-printing` for silent printing (no code change needed).
+- **Status:** DONE (deployed) — awaiting printer error text / Mac setup.
+
+---
+
+### [2026-07-03] P18 — Printer status panel + Bluetooth support
+- **Prompt:** USB direct print works (test slip printed). Make the printer button reliable & descriptive with a popup showing the printer and its ready status. Prep for mobile + Bluetooth testing.
+- **Files edited:**
+  - `lib/escpos.ts` — refactored to a `ConnectedPrinter` abstraction (kind/name/print). Added Web Bluetooth support (connectBluetooth: requestDevice + GATT + first writable characteristic, chunked writes for small BLE MTU) alongside USB (connectUsb/getGrantedUsb). usbSupported/bluetoothSupported feature checks.
+  - `app/counter/page.tsx` — printer header button now opens a Printer Status Panel showing connection state (Ready to print / Not connected), interface + device name, a live status dot, result/error messages, and buttons: Connect USB, Connect Bluetooth, Test print, Disconnect. Connecting runs a verify test-print. doPrint uses the unified printer.print().
+- **Commands run:** `npx tsc --noEmit` (clean) · `next lint` (clean) · `npm run build` (success) · deployed to production.
+- **Notes:** USB verified working on Mac. Mobile = Android Chrome (USB-OTG) supported; iOS not. Bluetooth via Web Bluetooth (Chrome/Edge/Android) — to be tested next.
+- **Status:** DONE (deployed).
+
+---
+
+### [2026-07-03] P19 — Auto-print confirmed customer bills, POS-only single-session, tooltip + BT error
+- **Prompt:** (1) When a mobile order is confirmed at the POS, auto-print it. (2) Remove the printer hover tooltip. (3) Bluetooth said "Unsupported device". (4) Mobile logs out on tab switch (dashboard→POS) though laptop is fine — don't block mobile usage.
+- **Files edited:**
+  - `app/api/orders/route.ts` + `app/api/orders/counter/route.ts` — added `source` (customer/counter) to the new_order broadcast.
+  - `app/counter/page.tsx` — printEntry() + auto-print when a customer order is confirmed at the POS (doStatusUpdate→pending) or arrives already-confirmed (new_order pending+customer); printerRef so the once-registered realtime handler always sees the current printer; removed printer button title tooltip (aria-label only); clearer Bluetooth error (LE vs Classic).
+  - `app/api/auth/session/route.ts` + `app/login/page.tsx` — single-session now scoped to the POS/server account (snacks_staff) only; owner & manager are multi-device (fixes mobile dashboard→POS logout).
+  - QueueOrder type gained `source`.
+- **DB (live):** cleared sessionToken for owner/manager roles (now multi-device).
+- **Commands:** tsc clean · lint clean · build success · deployed to production.
+- **Notes:** Web Bluetooth supports BLE only, not Bluetooth Classic — if the printer is Classic BT it can't connect from a browser; USB works.
+- **Status:** DONE (deployed).
+
+---
+
+### [2026-07-03] P20 — Final handover data flush
+- **Prompt:** Ready to deliver. Keep accounts/menu/settings; flush all orders for a clean dashboard.
+- **DB (live, via Supabase REST):** deleted all Order (23), OrderItem (43), Token (23), Payment (0), TeaQuickEntry (0). KEPT: 4 users, 6 menu items, ShopSettings (UPI intact). Token numbering restarts at #001.
+- **Status:** DONE — app handover-ready in production.
+
+---
+
+### [2026-07-03] P21 — Auto-expire unconfirmed orders (>5 min) to History
+- **Prompt:** Any queue order awaiting payment >5 min → move to History as "Unconfirmed", no action/print/stats; restorable from History.
+- **Approach (no schema migration):** reuse Order.status = "cancelled" for unconfirmed (already excluded from analytics). Token status left as awaiting_payment.
+- **Files edited:**
+  - `app/api/tokens/route.ts` — PATCH accepts orderAction "unconfirm" (order→cancelled) / "restore" (order→pending); broadcasts "order_status".
+  - `app/api/analytics/route.ts` — pendingTokenCount + liveQueue exclude tokens whose order is cancelled.
+  - `app/counter/page.tsx` — isUnconfirmed helper; load buckets unconfirmed into History; 30s timer auto-expires awaiting_payment >5 min (queueRef); realtime "order_status" handler; restoreUnconfirmed(); History labels "Unconfirmed" with a Restore-to-Queue action (no reprint/revert for those).
+- **Commands:** tsc clean · lint clean · build success · deployed to production.
+- **Status:** DONE (deployed).
+
+---
+
+### [2026-07-08] P22 — Print Station (remote printer bridge) + UPI payment robustness
+- **Prompt:** Staff now bill from an iPhone (no WebUSB) and want a spare Android phone dedicated to the printer — "Print Connect" tab that connects once and silently prints every confirmed bill. Also investigate a customer-reported UPI payment error ("can't scan QR / open from gallery") and harden that flow with standard practice.
+- **Print Station architecture:** the POS (wherever billing happens) and the printer no longer need to be the same device. When a bill needs printing, the POS prints locally if a printer is connected there; otherwise it hands the job off over a Supabase realtime channel (`print-bridge`) to any connected bridge device, which does the actual printing. Presence tracking on the same channel lets the POS show a live "Print Station connected" indicator.
+- **Files created:**
+  - `hooks/usePrinter.ts` — extracted the printer connect/test/disconnect/print state machine out of `counter/page.tsx` so both the POS and the new bridge page share one implementation.
+  - `lib/printBridge.ts` — `PRINT_BRIDGE_CHANNEL` name + `PrintJob` type shared by both sides of the relay.
+  - `app/print-connect/page.tsx` — standalone page for the bridge device. Gated by a simple PIN (`NEXT_PUBLIC_PRINT_BRIDGE_PIN`, default `2580`, remembered in localStorage) — deliberately not Supabase-Auth-gated, since logging the same `snacks_staff` account in on a second device would trigger the existing single-session lock and log the POS out. Connects USB/Bluetooth, tracks presence once connected, prints every `job` broadcast it receives, shows a running log of recent prints.
+- **Files edited:**
+  - `app/counter/page.tsx` — swapped inline printer state for `usePrinter()`; `doPrint` now: print locally if connected → else relay to the bridge if one is online → else fall back to the browser print dialog (unchanged behavior for single-device setups). Printer panel always visible (was hidden entirely on iPhone since it has neither WebUSB nor Web Bluetooth); panel now shows local + remote-bridge status separately and a QR/link to open `/print-connect` on another device.
+- **UPI hardening (`app/order/token/page.tsx`, `app/counter/page.tsx`):**
+  - All UPI deep links / QR values now format the amount as `.toFixed(2)` — several UPI apps mis-parse amounts without exactly two decimals.
+  - QR error-correction bumped to level `Q` — more resilient to the screenshot-then-rescan-from-gallery flow customers described.
+  - Added an in-app-browser detector (WhatsApp/Instagram/Facebook/TikTok/generic Android `wv` webviews) with a warning banner — these webviews commonly block custom URL schemes (`tez://`, `phonepe://`, `upi://`), which silently does nothing and reads to the customer as "an error happened."
+  - Added explicit "scan with a different phone" copy next to the QR (a phone can't scan its own screen — this is the likely actual root cause of "can't scan the QR").
+  - Added Copy-UPI-ID / Copy-Amount buttons as a manual fallback that works regardless of platform/app quirks.
+- **Commands:** `npx tsc --noEmit` clean · `npm run build` success (only pre-existing, unrelated lint warnings) · dev server smoke-tested `/print-connect` (200 OK).
+- **Not yet done:** live test with the client's actual second Android device + HOP-H58 printer; live test of a real UPI payment inside a chat-app webview; set a real `NEXT_PUBLIC_PRINT_BRIDGE_PIN` in Vercel and deploy.
+- **Status:** Code complete, typechecked, built. Awaiting deploy + on-site device testing.
+
+---
+
+### [2026-07-29] P23 — "See the Full Demo" mode for prospective customers
+- **Prompt:** The app is built for one shop (Nyahari) but we want to show it to new prospective customers. Add a "See Full Demo" button at the bottom of the login page that opens the whole app filled with dummy data so a visitor can explore every screen. Remove the real shop's operational credentials (UPI id, phone, GST/FSSAI, email); keep the brand + menu; add more menu items / more data.
+- **Approach — fully client-side demo, zero real backend:** activation is one non-httpOnly cookie `nyahari_demo=1`. In demo mode nothing touches Supabase/Postgres:
+  - **`utils/supabase/client.ts`** — `createClient()` returns a no-op stub when demo is active (channels do nothing, auth reports the demo owner). This is essential: the real realtime channels carry live `new_order` broadcasts (token #, total) from the actual shop, which would otherwise leak into the demo.
+  - **`window.fetch` patch** — every `/api/*` request is answered locally from an in-memory demo store matching the real route shapes. No real API call is ever made (browser-verified: 0 network `/api` hits).
+  - **`middleware.ts`** — a demo cookie lets a visitor into every staff *page* without a real login, but is scoped to pages only; real `/api` routes stay default-denied so a forged demo cookie can never read/write the live DB.
+- **Files created:**
+  - `lib/demo/config.ts` — cookie helpers (`isDemo`/`enableDemo`/`disableDemo`), `DEMO_USER` (owner "Suresh Patil", **no** sessionToken → the single-device session guard treats it as exempt and never logs it out), and `DEMO_SETTINGS` with every operational credential scrubbed (`upiId: demo@upi`, demo phone/email, `27DEMO0000X1Z5` GST, placeholder FSSAI — brand name & city kept for the showcase).
+  - `lib/demo/dataset.ts` — expanded menu (**32 items across 8 categories**: Breakfast, Fried, Rolls, Sandwiches, Chinese, Sweets, Beverages, Thali), 4 staff + 1 pending user, and **35 days of generated orders/tokens** (ported from `scripts/seed-demo-data.mjs`) with a gentle upward trend and a couple of live "awaiting payment" tickets. Mutable singleton store with `placeOrder` / `patchToken` / menu CRUD / settings PUT.
+  - `lib/demo/handler.ts` — routes intercepted fetches to the store, incl. a faithful re-implementation of `/api/analytics` (Today/Week/Month → totals, payment split, top items, hourly, chartData, live queue, recent orders, insights, yesterday comparison).
+  - `lib/demo/runtime.tsx` — installs the fetch patch at module-eval time (before any page effect) and renders a persistent "Demo Mode" banner with an **Exit demo** button.
+- **Files edited:** `app/layout.tsx` (mount `<DemoRuntime/>`), `middleware.ts` (demo page bypass), `app/login/page.tsx` ("See the Full Demo" button + clears any stale demo cookie on real login), `app/counter/page.tsx` (print receipt swaps the hardcoded FSSAI/GST for a demo placeholder when in demo).
+- **Commands:** `npx tsc --noEmit` clean · `npm run build` success · Node test of the handler (all shapes correct) · **Playwright (real Chrome) end-to-end:** login→demo→dashboard shows ₹ revenue + banner + owner name; settings shows `demo@upi` and no real FSSAI; counter shows menu + live queue; **0 real `/api` requests hit the network**; no console errors; Exit demo clears the cookie and re-locks the app (`/dashboard`→`/login`).
+- **Status:** Code complete, typechecked, built, browser-verified. Ready to deploy.

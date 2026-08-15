@@ -67,6 +67,16 @@ type TokenData = {
   };
 };
 
+// ─── In-app browser detection ────────────────────────────────────────────────
+// Custom URL schemes (tez://, phonepe://, paytmmp://, upi://) are frequently
+// blocked by webviews embedded inside chat/social apps — a tap silently does
+// nothing, which is exactly the "payment error" symptom customers report.
+function isInAppBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|MicroMessenger|TikTok/i.test(ua) || /; ?wv\)/i.test(ua);
+}
+
 // ─── Payment label helper ─────────────────────────────────────────────────────
 function paymentLabel(method: string | null | undefined, source?: string): { label: string; badge: string } {
   const m = (method || "").toLowerCase();
@@ -289,6 +299,19 @@ function TokenContent() {
   const [loading, setLoading]     = useState(true);
   const [status, setStatus]       = useState<string>("");
   const [sharing, setSharing]     = useState(false);
+  const [inAppBrowser, setInAppBrowser] = useState(false);
+  const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+  useEffect(() => { setInAppBrowser(isInAppBrowser()); }, []);
+
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedLabel(label);
+      setTimeout(() => setCopiedLabel(null), 1500);
+    } catch {
+      window.prompt("Copy this manually:", text);
+    }
+  };
 
   // UPI configuration loader
   const [upiSettings, setUpiSettings] = useState<{ upiId: string; upiMerchantName: string } | null>(null);
@@ -436,10 +459,12 @@ function TokenContent() {
   const pa = encodeURIComponent(merchantUpi);
   const pn = encodeURIComponent(merchantName);
 
-  const gpayUrl = `tez://upi/pay?pa=${pa}&pn=${pn}&am=${totalAmount}&cu=INR&tn=${tn}`;
-  const phonepeUrl = `phonepe://pay?pa=${pa}&pn=${pn}&am=${totalAmount}&cu=INR&tn=${tn}`;
-  const paytmUrl = `paytmmp://pay?pa=${pa}&pn=${pn}&am=${totalAmount}&cu=INR&tn=${tn}`;
-  const genericUpiUrl = `upi://pay?pa=${pa}&pn=${pn}&am=${totalAmount}&cu=INR&tn=${tn}`;
+  // UPI apps commonly reject amounts without exactly two decimal places.
+  const amt = totalAmount.toFixed(2);
+  const gpayUrl = `tez://upi/pay?pa=${pa}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
+  const phonepeUrl = `phonepe://pay?pa=${pa}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
+  const paytmUrl = `paytmmp://pay?pa=${pa}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
+  const genericUpiUrl = `upi://pay?pa=${pa}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
 
 
   // ── Canvas share ─────────────────────────────────────────────────────────
@@ -655,6 +680,15 @@ function TokenContent() {
               <p className="font-display text-3xl font-black text-[var(--maroon-deep)]">₹{tokenData.order.total}</p>
             </div>
 
+            {/* In-app browser warning — deep links & the QR frequently fail inside
+                chat-app webviews (WhatsApp/Instagram/Facebook), which is the most
+                common cause of "payment app won't open" reports. */}
+            {inAppBrowser && (
+              <div className="text-[11px] text-[#A16207] bg-yellow-50 border border-yellow-200 rounded-xl p-3 w-full text-left">
+                ⚠️ <b>Opened inside another app?</b> Payment apps often can&apos;t launch from here. Tap the ⋮ menu above and choose &quot;Open in Chrome/Safari&quot;, or use Copy UPI ID below.
+              </div>
+            )}
+
             {/* Click to pay / Try Again (deep link) */}
             <div className="w-full flex flex-col gap-2">
               {/* Google Pay */}
@@ -696,17 +730,40 @@ function TokenContent() {
               💡 <b>Failed payment?</b> Try using the specific GPay/PhonePe buttons above, or scan the QR code below.
             </div>
 
-            {/* Scannable Shop QR fallback */}
+            {/* Scannable Shop QR fallback — only useful from a SECOND device;
+                this phone can't scan its own screen. Higher error-correction
+                (Q) survives screenshots and gallery re-scans better than the
+                library default. */}
             <div className="bg-white border border-blue-100 rounded-xl p-3 shadow-inner">
               <QRCode
                 value={genericUpiUrl}
                 size={120}
+                level="Q"
               />
             </div>
-            
+            <p className="text-[10px] text-[var(--muted-warm)] -mt-2">
+              Scan with a <b>different</b> phone&apos;s camera — this screen can&apos;t scan itself.
+            </p>
+
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-[var(--ink)]">{merchantName}</p>
               <p className="text-[9px] font-mono text-[var(--muted-warm)]">{merchantUpi}</p>
+            </div>
+
+            {/* Manual fallback — always works, regardless of app/OS quirks */}
+            <div className="w-full grid grid-cols-2 gap-2">
+              <button
+                onClick={() => copyToClipboard(merchantUpi, "upi")}
+                className="h-9 rounded-lg border border-blue-200 text-xs font-bold text-blue-700 hover:bg-blue-50/50 transition-colors"
+              >
+                {copiedLabel === "upi" ? "✓ Copied!" : "📋 Copy UPI ID"}
+              </button>
+              <button
+                onClick={() => copyToClipboard(amt, "amt")}
+                className="h-9 rounded-lg border border-blue-200 text-xs font-bold text-blue-700 hover:bg-blue-50/50 transition-colors"
+              >
+                {copiedLabel === "amt" ? "✓ Copied!" : "📋 Copy Amount"}
+              </button>
             </div>
 
             {/* Retry button */}
@@ -716,9 +773,9 @@ function TokenContent() {
             >
               🔄 Try Payment Again
             </a>
-            
+
             <div className="text-[9px] text-[var(--muted-warm)]/75 leading-normal mt-1 pt-2 border-t border-dashed border-gray-100 w-full">
-              Staff will confirm your token immediately upon hearing the payment voice alert.
+              Staff will confirm your token immediately upon hearing the payment voice alert. If payment failed, you can still pay cash at the counter.
             </div>
           </div>
         )}

@@ -38,13 +38,31 @@ export async function GET() {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { tokenId, status, confirmedPaymentMethod } = body;
+    const { tokenId, status, confirmedPaymentMethod, orderAction } = body;
 
-    if (!tokenId || !status) {
-      return NextResponse.json({ error: "tokenId and status are required" }, { status: 400 });
+    if (!tokenId) {
+      return NextResponse.json({ error: "tokenId is required" }, { status: 400 });
     }
 
-    if (!VALID_STATUSES.includes(status)) {
+    // Order-level action: auto-expire an unconfirmed order (>5 min, no payment) by
+    // marking its order "cancelled" (which excludes it from all statistics), or
+    // restore it back to the queue. The token status itself is left untouched.
+    if (orderAction === "unconfirm" || orderAction === "restore") {
+      const tok = await prisma.token.findUnique({
+        where: { id: tokenId },
+        select: { orderId: true, tokenNumber: true },
+      });
+      if (!tok) return NextResponse.json({ error: "Token not found" }, { status: 404 });
+      const orderStatus = orderAction === "unconfirm" ? "cancelled" : "pending";
+      await prisma.order.update({ where: { id: tok.orderId }, data: { status: orderStatus } });
+      await supabaseAdmin
+        .channel("tokens")
+        .send({ type: "broadcast", event: "order_status", payload: { tokenId, orderStatus, tokenNumber: tok.tokenNumber } })
+        .catch(() => {});
+      return NextResponse.json({ success: true });
+    }
+
+    if (!status || !VALID_STATUSES.includes(status)) {
       return NextResponse.json({ error: "Invalid status" }, { status: 400 });
     }
 

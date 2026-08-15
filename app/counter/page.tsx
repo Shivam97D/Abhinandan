@@ -1,11 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { Trash2, Check, UtensilsCrossed, Clock, QrCode, Loader2, History, Minus, X, Bell, Settings, Printer } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { usePrinter } from "@/hooks/usePrinter";
+import type { ReceiptData } from "@/lib/escpos";
+import { PRINT_BRIDGE_CHANNEL, type PrintJob } from "@/lib/printBridge";
+import { isDemo } from "@/lib/demo/config";
 import QRCode from "react-qr-code";
 
 function playSynthSound(type: string) {
@@ -79,6 +83,8 @@ type QueueOrder = {
   total: number;
   paymentMethod: string | null;
   mobile: string | null;
+  source?: string;
+  status?: string; // order status — "cancelled" means auto-expired / unconfirmed
   items: { qty: number; price: number; menuItem: { name: string; category: string } }[];
 };
 
@@ -87,8 +93,12 @@ type QueueEntry = {
   tokenNumber: number;
   status: TokenStatus;
   order: QueueOrder;
+  createdAt?: string;
   expanded: boolean;
 };
+
+// An awaiting-payment order whose order was cancelled = auto-expired / unconfirmed.
+const isUnconfirmed = (e: QueueEntry) => e.order?.status === "cancelled";
 
 type OrderNotification = {
   id: string;
@@ -187,6 +197,8 @@ export default function CounterPage() {
   const [mobileTab, setMobileTab] = useState<"menu" | "bill" | "queue">("menu");
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [historyList, setHistoryList] = useState<QueueEntry[]>([]);
+  const queueRef = useRef<QueueEntry[]>([]);
+  queueRef.current = queue;
   const [showQR, setShowQR] = useState(false);
   const [orderLoading, setOrderLoading] = useState(false);
   const [queueLoading, setQueueLoading] = useState(true);
@@ -195,6 +207,41 @@ export default function CounterPage() {
   // Real next token number for today, sourced from the DB (never a local guess).
   const [nextToken, setNextToken] = useState<number | null>(null);
   useSessionGuard();
+
+  // ── Direct thermal printer (USB / Bluetooth, ESC-POS) ─────────────────────
+  const {
+    printer, printerRef, busy: printerBusy, msg: printerMsg, setMsg: setPrinterMsg,
+    canUsb, canBt, connect: doConnect, testPrint, disconnect: disconnectPrinter, print: printLocal,
+  } = usePrinter();
+  const [showPrinterPanel, setShowPrinterPanel] = useState(false);
+
+  // ── Print bridge: a second device (e.g. an Android phone) that holds the
+  // physical printer when the POS itself can't do WebUSB (iPhone/Safari). We
+  // track its presence on a shared realtime channel so the POS knows whether
+  // anyone is listening before handing a job off to it.
+  const [bridgeOnline, setBridgeOnline] = useState(false);
+  const [bridgeName, setBridgeName] = useState<string | null>(null);
+  const bridgeChannelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase.channel(PRINT_BRIDGE_CHANNEL, {
+      config: { presence: { key: `pos-${Math.random().toString(36).slice(2)}` } },
+    });
+    channel
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState() as Record<string, { role?: string; name?: string }[]>;
+        let online = false, name: string | null = null;
+        for (const entries of Object.values(state)) {
+          const hit = entries.find((e) => e.role === "printer");
+          if (hit) { online = true; name = hit.name || null; break; }
+        }
+        setBridgeOnline(online);
+        setBridgeName(name);
+      })
+      .subscribe();
+    bridgeChannelRef.current = channel;
+    return () => { supabase.removeChannel(channel); bridgeChannelRef.current = null; };
+  }, []);
 
   useEffect(() => {
     setNow(new Date());
@@ -230,20 +277,60 @@ export default function CounterPage() {
       .then(r => r.json())
       .then(data => {
         const tokens: QueueEntry[] = (data.tokens || []).map((t: {
-          id: string; tokenNumber: number; status: string; order: QueueOrder;
-        }) => ({ id: t.id, tokenNumber: t.tokenNumber, status: t.status as TokenStatus, order: t.order, expanded: true }));
-        setQueue(tokens.filter(t => t.status !== "served").reverse());
-        setHistoryList(tokens.filter(t => t.status === "served").reverse());
+          id: string; tokenNumber: number; status: string; order: QueueOrder; createdAt?: string;
+        }) => ({ id: t.id, tokenNumber: t.tokenNumber, status: t.status as TokenStatus, order: t.order, createdAt: t.createdAt, expanded: true }));
+        // Active queue = not served and not unconfirmed. History = served + unconfirmed.
+        setQueue(tokens.filter(t => t.status !== "served" && !isUnconfirmed(t)).reverse());
+        setHistoryList(tokens.filter(t => t.status === "served" || isUnconfirmed(t)).reverse());
         if (typeof data.nextTokenNumber === "number") setNextToken(data.nextTokenNumber);
       })
       .catch(() => {})
       .finally(() => setQueueLoading(false));
   }, []);
 
+  // Auto-expire: any order still awaiting payment after 5 minutes is moved out of
+  // the queue to History as "Unconfirmed" (order cancelled → excluded from all
+  // stats, never printed). Restorable from History if the payment later comes in.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - 5 * 60 * 1000;
+      const expired = queueRef.current.filter(
+        (t) => t.status === "awaiting_payment" && t.createdAt && new Date(t.createdAt).getTime() < cutoff
+      );
+      for (const e of expired) {
+        fetch("/api/tokens", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tokenId: e.id, orderAction: "unconfirm" }),
+        }).catch(() => {});
+        setQueue((prev) => prev.filter((t) => t.id !== e.id));
+        setHistoryList((h) => [{ ...e, order: { ...e.order, status: "cancelled" }, expanded: false }, ...h]);
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
       .channel("tokens")
+      .on("broadcast", { event: "order_status" }, ({ payload }) => {
+        // An order was auto-expired (unconfirmed) or restored on another device.
+        const { tokenId, orderStatus } = payload as { tokenId: string; orderStatus: string };
+        if (orderStatus === "cancelled") {
+          setQueue(prev => {
+            const e = prev.find(t => t.id === tokenId);
+            if (e) setHistoryList(h => [{ ...e, order: { ...e.order, status: "cancelled" }, expanded: false }, ...h]);
+            return prev.filter(t => t.id !== tokenId);
+          });
+        } else if (orderStatus === "pending") {
+          setHistoryList(prev => {
+            const e = prev.find(t => t.id === tokenId);
+            if (e) setQueue(q => [{ ...e, order: { ...e.order, status: "pending" }, expanded: true }, ...q]);
+            return prev.filter(t => t.id !== tokenId);
+          });
+        }
+      })
       .on("broadcast", { event: "token_update" }, ({ payload }) => {
         const { tokenId, status } = payload as { tokenId: string; status: TokenStatus };
         setQueue(prev => {
@@ -285,6 +372,12 @@ export default function CounterPage() {
                 status: d.token.status as TokenStatus, order: d.token.order, expanded: true,
               };
               setQueue(prev => [entry, ...prev]);
+              // Owner wants every confirmed bill printed: an incoming customer
+              // order that is already confirmed (paid) prints here at the POS.
+              // (Counter-placed orders already printed at placement, so skip those.)
+              if (payload.source === "customer" && d.token.status === "pending") {
+                printEntry(entry);
+              }
             }
           })
           .catch(() => {});
@@ -319,14 +412,55 @@ export default function CounterPage() {
   });
 
   // ─── Print bill function ──────────────────────────────────────────────────
-  const printBill = (opts: {
+  type BillOpts = {
     tokenNumber: number;
     items: { name: string; qty: number; price: number }[];
     total: number;
     paymentMethod: string;
     note: string;
     orderId?: string;
-  }) => {
+  };
+
+  // Prints on this device's own connected printer when available. If not (e.g.
+  // running on an iPhone, which can't do WebUSB/Bluetooth at all), the job is
+  // handed off over realtime to a connected bridge device — see /print-connect
+  // — that holds the physical printer. Only if neither exists does it fall
+  // back to the browser print dialog.
+  const doPrint = async (opts: BillOpts) => {
+    const billRef = opts.orderId ? `ABH-${opts.orderId.slice(-8).toUpperCase()}` : `ABH-CTR-${String(opts.tokenNumber).padStart(4, "0")}`;
+    const payLabel = opts.paymentMethod === "cash" ? "CASH" : opts.paymentMethod === "upi" ? "UPI" : opts.paymentMethod.toUpperCase();
+    const receipt: ReceiptData = {
+      shopName: "Nyahari",
+      sub: "Snacks Centre - Pune",
+      tokenNumber: opts.tokenNumber,
+      billNo: billRef,
+      dateTime: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: true }),
+      note: opts.note || undefined,
+      items: opts.items,
+      total: opts.total,
+      payLabel,
+    };
+
+    if (printerRef.current) {
+      try {
+        await printLocal(receipt);
+        return;
+      } catch (e) {
+        console.error("Direct print failed:", e);
+        setPrinterMsg({ ok: false, text: `Direct print failed: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
+
+    if (bridgeOnline && bridgeChannelRef.current) {
+      const job: PrintJob = { ...receipt, jobId: `${opts.orderId || opts.tokenNumber}-${Date.now()}` };
+      bridgeChannelRef.current.send({ type: "broadcast", event: "job", payload: job });
+      return;
+    }
+
+    printBill(opts);
+  };
+
+  const printBill = (opts: BillOpts) => {
     const { tokenNumber, items, total, paymentMethod, note: cNote, orderId } = opts;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -350,15 +484,15 @@ export default function CounterPage() {
 <title>Bill #${tokenNumber} — Nyahari</title>
 <style>
   /* Thermal receipt CSS — works for 58mm and 80mm printers */
-  @page { margin: 0; size: 80mm auto; }
+  @page { margin: 0; size: 58mm auto; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: 'Courier New', Courier, monospace;
-    font-size: 12px;
+    font-size: 11px;
     color: #000;
     background: #fff;
-    width: 76mm;
-    padding: 4mm 3mm;
+    width: 56mm;
+    padding: 2mm 2mm;
   }
   .center { text-align: center; }
   .bold { font-weight: 700; }
@@ -428,7 +562,7 @@ export default function CounterPage() {
   <hr class="divider" />
   <div class="center footer">
     <div>Thank you for visiting!</div>
-    <div>FSSAI: 12424999000040 | GST: Pending</div>
+    <div>${isDemo() ? "FSSAI: DEMO-LICENSE · GST: DEMO" : "FSSAI: 12424999000040 | GST: Pending"}</div>
     <div class="live-time">Printed: ${timeStr}</div>
   </div>
 </body>
@@ -449,22 +583,19 @@ export default function CounterPage() {
       }
       win.document.write(html);
       win.document.close();
-      // Wait for fonts/layout then auto-print
-      win.onload = () => {
-        setTimeout(() => {
-          win.focus();
-          win.print();
-          // Close after print dialog dismissed (delay for mobile)
-          setTimeout(() => win.close(), 1500);
-        }, 250);
+      // Print exactly once — a guard prevents the onload path and the fallback
+      // timer from both firing the print dialog (that caused it to open twice).
+      let printed = false;
+      const doWinPrint = () => {
+        if (printed || win.closed) return;
+        printed = true;
+        win.focus();
+        win.print();
+        setTimeout(() => { try { win.close(); } catch { /* ignore */ } }, 1500);
       };
-      // Fallback if onload doesn't fire (some browsers)
-      setTimeout(() => {
-        if (!win.closed) {
-          win.focus();
-          win.print();
-        }
-      }, 800);
+      win.onload = () => setTimeout(doWinPrint, 250);
+      // Fallback only if onload never fired (some browsers don't fire it here).
+      setTimeout(doWinPrint, 900);
     } catch (err) {
       console.error("Print error:", err);
     }
@@ -502,7 +633,7 @@ export default function CounterPage() {
       setOrderPlaced(true);
       // Auto-print if toggle is ON
       if (printReceipt) {
-        printBill({ ...printSnapshot, tokenNumber: token, orderId: data.order.id });
+        void doPrint({ ...printSnapshot, tokenNumber: token, orderId: data.order.id });
       }
       setTimeout(() => {
         setOrderPlaced(false);
@@ -527,9 +658,40 @@ export default function CounterPage() {
     await updateTokenStatus(entry.id, "preparing");
   };
 
+  // Restore an auto-expired (unconfirmed) order from History back to the queue
+  // so the counter can confirm its payment if it came in late.
+  const restoreUnconfirmed = async (entry: QueueEntry) => {
+    setHistoryDetail(null);
+    setHistoryList(prev => prev.filter(t => t.id !== entry.id));
+    const restored: QueueEntry = { ...entry, status: "awaiting_payment", order: { ...entry.order, status: "pending" }, expanded: true };
+    setQueue(prev => [restored, ...prev]);
+    await fetch("/api/tokens", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tokenId: entry.id, orderAction: "restore" }),
+    }).catch(() => {});
+  };
+
+  // Print a bill straight from a queue entry (used for auto-printing confirmed
+  // customer/mobile orders — counter-placed orders already print at placement).
+  const printEntry = (entry: QueueEntry, paymentMethod?: string) => {
+    void doPrint({
+      tokenNumber: entry.tokenNumber,
+      items: entry.order.items.map(i => ({ name: i.menuItem.name, qty: i.qty, price: i.price })),
+      total: entry.order.total,
+      paymentMethod: paymentMethod || entry.order.paymentMethod || "cash",
+      note: entry.order.mobile || "",
+      orderId: entry.order.id,
+    });
+  };
+
   const doStatusUpdate = async (entry: QueueEntry, newStatus: TokenStatus, pmMethod?: string) => {
     setQueue(prev => prev.map(t => t.id === entry.id ? { ...t, status: newStatus } : t));
     await updateTokenStatus(entry.id, newStatus, pmMethod);
+    // When a customer/mobile order's payment is confirmed at the POS, print it.
+    if (newStatus === "pending" && entry.order.source === "customer") {
+      printEntry(entry, pmMethod);
+    }
   };
 
   const activeQueue = queue.filter(t => t.status !== "served");
@@ -586,6 +748,13 @@ export default function CounterPage() {
             className="p-1.5 rounded-lg text-[var(--gold-pale)] opacity-70 hover:opacity-100 hover:bg-white/10 transition-colors"
             title="Customer QR">
             <QrCode size={16} />
+          </button>
+          <button onClick={() => setShowPrinterPanel(true)}
+            aria-label="Printer settings"
+            className="p-1.5 rounded-lg transition-colors relative hover:bg-white/10"
+            style={{ color: (printer || bridgeOnline) ? "#4ade80" : "var(--gold-pale)", opacity: (printer || bridgeOnline) ? 1 : 0.7 }}>
+            <Printer size={16} />
+            {(printer || bridgeOnline) && <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-green-400 border border-[var(--maroon-deep)] animate-pulse" />}
           </button>
           <div className="hidden sm:flex items-center gap-1.5">
             <Clock size={12} className="text-[var(--gold-pale)] opacity-50" />
@@ -879,8 +1048,9 @@ export default function CounterPage() {
                             <div className="flex gap-2 items-center">
                               <div className="bg-white border-2 border-blue-500 rounded-lg p-1.5 shrink-0">
                                 <QRCode
-                                  value={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber} Nyahari`)}`}
+                                  value={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber} Nyahari`)}`}
                                   size={72}
+                                  level="Q"
                                 />
                               </div>
                               <div className="flex-1 flex flex-col gap-1.5">
@@ -943,22 +1113,30 @@ export default function CounterPage() {
             {showHistory && historyList.length > 0 && (
               <div className="mt-3">
                 <p className="text-[10px] font-bold text-[var(--muted-warm)] uppercase tracking-wide mb-2 px-1">
-                  Served Today ({historyList.length})
+                  History ({historyList.length})
                 </p>
-                {historyList.slice(0, 20).map(entry => (
-                  <button key={entry.id} onClick={() => setHistoryDetail(entry)}
-                    className="w-full bg-white rounded-lg border border-[#E5E0D8] mb-2 opacity-70 hover:opacity-100 transition-opacity text-left">
-                    <div className="flex items-center px-3 py-2 gap-2">
-                      <span className="font-bold text-sm text-[var(--muted-warm)]">
-                        #{String(entry.tokenNumber).padStart(3, "0")}
-                      </span>
-                      <span className="flex-1 text-xs text-[var(--muted-warm)] truncate">
-                        {entry.order.items.map(i => `${i.menuItem.name} ×${i.qty}`).join(" · ")}
-                      </span>
-                      <span className="text-xs font-semibold text-[var(--success-brand)] shrink-0">₹{entry.order.total} ✓</span>
-                    </div>
-                  </button>
-                ))}
+                {historyList.slice(0, 25).map(entry => {
+                  const unconf = isUnconfirmed(entry);
+                  return (
+                    <button key={entry.id} onClick={() => setHistoryDetail(entry)}
+                      className="w-full bg-white rounded-lg border mb-2 opacity-70 hover:opacity-100 transition-opacity text-left"
+                      style={{ borderColor: unconf ? "#FECACA" : "#E5E0D8" }}>
+                      <div className="flex items-center px-3 py-2 gap-2">
+                        <span className="font-bold text-sm text-[var(--muted-warm)]">
+                          #{String(entry.tokenNumber).padStart(3, "0")}
+                        </span>
+                        <span className="flex-1 text-xs text-[var(--muted-warm)] truncate">
+                          {entry.order.items.map(i => `${i.menuItem.name} ×${i.qty}`).join(" · ")}
+                        </span>
+                        {unconf ? (
+                          <span className="text-[10px] font-bold text-red-500 shrink-0 uppercase">Unconfirmed</span>
+                        ) : (
+                          <span className="text-xs font-semibold text-[var(--success-brand)] shrink-0">₹{entry.order.total} ✓</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -975,7 +1153,9 @@ export default function CounterPage() {
                 <p className="font-display text-2xl font-bold text-[var(--maroon-deep)]">
                   #{String(historyDetail.tokenNumber).padStart(3, "0")}
                 </p>
-                <p className="text-xs text-[var(--success-brand)] font-semibold">✓ Served</p>
+                {isUnconfirmed(historyDetail)
+                  ? <p className="text-xs text-red-500 font-semibold uppercase">Unconfirmed · payment not received</p>
+                  : <p className="text-xs text-[var(--success-brand)] font-semibold">✓ Served</p>}
               </div>
               <button onClick={() => setHistoryDetail(null)} className="p-1 text-[var(--muted-warm)]"><X size={20} /></button>
             </div>
@@ -1002,27 +1182,161 @@ export default function CounterPage() {
             <div className="px-5 pb-5 flex gap-2">
               <button onClick={() => setHistoryDetail(null)}
                 className="flex-1 h-10 rounded-xl border border-[var(--border-warm)] text-sm text-[var(--muted-warm)]">Close</button>
-              <button
-                onClick={() => printBill({
-                  tokenNumber: historyDetail.tokenNumber,
-                  items: historyDetail.order.items.map(i => ({
-                    name: i.menuItem.name, qty: i.qty, price: i.price,
-                  })),
-                  total: historyDetail.order.total,
-                  paymentMethod: historyDetail.order.paymentMethod || "cash",
-                  note: historyDetail.order.mobile || "",
-                  orderId: historyDetail.order.id,
-                })}
-                className="h-10 px-3 rounded-xl text-sm font-bold text-white flex items-center gap-1.5"
-                style={{ background: "#374151" }}
-              >
-                <Printer size={13} /> Reprint
-              </button>
-              <button onClick={() => revertToQueue(historyDetail)}
-                className="flex-1 h-10 rounded-xl text-sm font-bold text-white"
-                style={{ background: "var(--amber-brand)" }}>
-                ↩ Revert
-              </button>
+              {isUnconfirmed(historyDetail) ? (
+                <button onClick={() => restoreUnconfirmed(historyDetail)}
+                  className="flex-[2] h-10 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-1.5"
+                  style={{ background: "var(--amber-brand)" }}>
+                  ↩ Restore to Queue
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={() => void doPrint({
+                      tokenNumber: historyDetail.tokenNumber,
+                      items: historyDetail.order.items.map(i => ({
+                        name: i.menuItem.name, qty: i.qty, price: i.price,
+                      })),
+                      total: historyDetail.order.total,
+                      paymentMethod: historyDetail.order.paymentMethod || "cash",
+                      note: historyDetail.order.mobile || "",
+                      orderId: historyDetail.order.id,
+                    })}
+                    className="h-10 px-3 rounded-xl text-sm font-bold text-white flex items-center gap-1.5"
+                    style={{ background: "#374151" }}
+                  >
+                    <Printer size={13} /> Reprint
+                  </button>
+                  <button onClick={() => revertToQueue(historyDetail)}
+                    className="flex-1 h-10 rounded-xl text-sm font-bold text-white"
+                    style={{ background: "var(--amber-brand)" }}>
+                    ↩ Revert
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Printer Status Panel ── */}
+      {showPrinterPanel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setShowPrinterPanel(false)}>
+          <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl mx-4 overflow-hidden" onClick={e => e.stopPropagation()}>
+            {/* Header */}
+            <div className="px-5 py-4 flex items-center justify-between border-b border-[#F0EBE3]">
+              <div className="flex items-center gap-2">
+                <Printer size={18} className="text-[var(--maroon-deep)]" />
+                <h3 className="font-bold text-base text-[var(--maroon-deep)]">Receipt Printer</h3>
+              </div>
+              <button onClick={() => setShowPrinterPanel(false)} className="p-1 text-[var(--muted-warm)] hover:text-[var(--ink)]"><X size={18} /></button>
+            </div>
+
+            {/* Status */}
+            <div className="px-5 py-4">
+              <div className="flex items-center gap-3 p-3 rounded-xl" style={{ background: printer ? "#ECFDF5" : "#FEF2F2", border: `1px solid ${printer ? "#A7F3D0" : "#FECACA"}` }}>
+                <span className={`w-2.5 h-2.5 rounded-full ${printer ? "bg-green-500 animate-pulse" : "bg-red-400"}`} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold" style={{ color: printer ? "#047857" : "#B91C1C" }}>
+                    {printer ? "Ready to print (this device)" : "No printer on this device"}
+                  </p>
+                  <p className="text-[11px] text-[var(--muted-warm)] truncate">
+                    {printer
+                      ? `${printer.kind === "usb" ? "USB" : "Bluetooth"} · ${printer.name}`
+                      : canUsb || canBt
+                        ? "Connect one below, or use a Print Station"
+                        : "This browser can't connect a printer directly (e.g. iPhone) — use a Print Station"}
+                  </p>
+                </div>
+              </div>
+
+              {/* Remote print-bridge status */}
+              <div className="flex items-center gap-3 p-3 rounded-xl mt-2" style={{ background: bridgeOnline ? "#ECFDF5" : "#F8F5F0", border: `1px solid ${bridgeOnline ? "#A7F3D0" : "#E5E0D8"}` }}>
+                <span className={`w-2.5 h-2.5 rounded-full ${bridgeOnline ? "bg-green-500 animate-pulse" : "bg-gray-300"}`} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold" style={{ color: bridgeOnline ? "#047857" : "var(--muted-warm)" }}>
+                    {bridgeOnline ? "Print Station connected" : "No Print Station connected"}
+                  </p>
+                  <p className="text-[11px] text-[var(--muted-warm)] truncate">
+                    {bridgeOnline ? (bridgeName || "Remote device") : "Open Print Connect on another device holding the printer"}
+                  </p>
+                </div>
+              </div>
+
+              {/* Result message */}
+              {printerMsg && (
+                <p className="mt-3 text-xs px-3 py-2 rounded-lg break-words" style={{
+                  background: printerMsg.ok ? "#ECFDF5" : "#FEF2F2",
+                  color: printerMsg.ok ? "#047857" : "#B91C1C",
+                }}>
+                  {printerMsg.ok ? "✓ " : "⚠ "}{printerMsg.text}
+                </p>
+              )}
+
+              {/* Actions */}
+              <div className="mt-4 space-y-2">
+                {printer ? (
+                  <>
+                    <button onClick={testPrint} disabled={printerBusy}
+                      className="w-full h-11 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                      style={{ background: "var(--maroon-deep)" }}>
+                      {printerBusy ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />} Print a test slip
+                    </button>
+                    <button onClick={disconnectPrinter} disabled={printerBusy}
+                      className="w-full h-10 rounded-xl text-sm font-semibold border border-[var(--border-warm)] text-[var(--muted-warm)] hover:bg-[var(--hover-warm)] disabled:opacity-50">
+                      Disconnect
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {canUsb && (
+                      <button onClick={() => doConnect("usb")} disabled={printerBusy}
+                        className="w-full h-11 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                        style={{ background: "linear-gradient(135deg, var(--amber-brand) 0%, #C4821A 100%)", color: "var(--maroon-deep)" }}>
+                        {printerBusy ? <Loader2 size={15} className="animate-spin" /> : "🔌"} Connect USB printer
+                      </button>
+                    )}
+                    {canBt && (
+                      <button onClick={() => doConnect("bluetooth")} disabled={printerBusy}
+                        className="w-full h-11 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                        style={{ background: "#2563eb" }}>
+                        {printerBusy ? <Loader2 size={15} className="animate-spin" /> : "📶"} Connect Bluetooth printer
+                      </button>
+                    )}
+                    {!canUsb && !canBt && (
+                      <p className="text-xs text-[var(--muted-warm)] text-center py-2">
+                        This browser can&apos;t connect a printer directly — use the Print Station below instead.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Print Station: a second device holding the physical printer */}
+              <div className="mt-4 pt-4 border-t border-[#F0EBE3]">
+                <p className="text-xs font-bold text-[var(--maroon-deep)] mb-2">📱 Use a separate Print Station</p>
+                <p className="text-[11px] text-[var(--muted-warm)] mb-3 leading-relaxed">
+                  Billing from an iPhone? Connect the printer to a spare Android phone instead — open Print Connect there and leave it running. It silently prints every confirmed bill.
+                </p>
+                <div className="flex items-center gap-3">
+                  <div className="p-1.5 bg-white border border-[var(--border-warm)] rounded-lg shrink-0">
+                    <QRCode value={typeof window !== "undefined" ? `${window.location.origin}/print-connect` : "/print-connect"} size={64} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-[var(--muted-warm)] break-all">
+                      {typeof window !== "undefined" ? `${window.location.origin}/print-connect` : "/print-connect"}
+                    </p>
+                    <a href="/print-connect" target="_blank" rel="noopener noreferrer"
+                      className="inline-block mt-1 text-xs font-bold text-[var(--brown)] hover:underline">
+                      Open on this device →
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-3 text-[10px] text-[var(--muted-warm)] leading-relaxed">
+                Connecting runs a test print. Once connected, every bill prints directly with no dialog. USB access is remembered on this device.
+                {!canBt && " (Bluetooth needs Chrome/Edge.)"}
+              </p>
             </div>
           </div>
         </div>

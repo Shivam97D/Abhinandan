@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { DEMO_COOKIE } from '@/lib/demo/config'
 
 // ── Page routes that require a logged-in staff user ──────────────────────────
 const PROTECTED_PAGES = ['/dashboard', '/counter', '/orders', '/menu', '/reports', '/staff', '/settings', '/serving']
@@ -24,6 +25,7 @@ function isPublicApi(pathname: string, method: string): boolean {
   if (pathname.startsWith('/api/tokens/') && method === 'GET') return true // /api/tokens/[id] + /by-number/[n]
   // Self-handling / secret-gated auth utilities
   if (pathname === '/api/auth/logout') return true
+  if (pathname === '/api/auth/session' && method === 'POST') return true    // self-authenticates via Bearer access token
   if (pathname === '/api/auth/signup' && method === 'POST') return true     // public staff self-signup (creates a pending account)
   if (pathname === '/api/users/me' && method === 'GET') return true        // returns { user: null } when signed out
   if (pathname === '/api/admin/setup-auth' && method === 'POST') return true // route self-gates with ADMIN_SETUP_SECRET
@@ -65,6 +67,24 @@ function makeClient(request: NextRequest) {
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
   const method = request.method
+
+  // Next.js fires ~8 concurrent nav prefetches on page load. Running getUser()
+  // (which refreshes the Supabase token) on all of them at once races the refresh-
+  // token rotation and CLEARS the session — after which every authed API call 401s.
+  // Prefetches don't need auth; the real navigation re-validates. Let them pass.
+  // NOTE: restricted to non-API routes so a forged prefetch header can never
+  // bypass API authorization (API routes are never prefetched anyway).
+  const purpose = request.headers.get('purpose') || request.headers.get('sec-purpose') || ''
+  const isPrefetch = request.headers.get('next-router-prefetch') === '1' || purpose.includes('prefetch')
+  if (isPrefetch && !pathname.startsWith('/api')) return NextResponse.next({ request })
+
+  // ── Demo mode: let a demo visitor into every staff PAGE without a real login.
+  // Scope is deliberately pages-only — the client runtime answers all /api calls
+  // locally, so real API routes stay default-denied and a forged demo cookie can
+  // never read or write the live database.
+  if (request.cookies.get(DEMO_COOKIE)?.value === '1' && !pathname.startsWith('/api')) {
+    return NextResponse.next({ request })
+  }
 
   // ── API routes: default-deny, JSON responses ──────────────────────────────
   if (pathname.startsWith('/api')) {

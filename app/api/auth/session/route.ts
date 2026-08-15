@@ -1,14 +1,26 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/utils/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
-export async function POST() {
+export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient();
-    const { data: { user: authUser } } = await supabase.auth.getUser();
+    // Prefer the Bearer access token the client just received from sign-in —
+    // this avoids depending on the login cookie being propagated to the server
+    // yet (the race that caused false logouts on a second device). Fall back to
+    // the cookie-based session for any other caller.
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
+    let authUser = null;
+    if (bearer) {
+      const { data } = await supabaseAdmin.auth.getUser(bearer);
+      authUser = data.user;
+    }
+    if (!authUser) {
+      const supabase = createClient();
+      authUser = (await supabase.auth.getUser()).data.user;
+    }
 
     if (!authUser) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -16,22 +28,26 @@ export async function POST() {
 
     const role = authUser.user_metadata?.role || "owner";
 
-    // Only owners (except developer admin) are restricted to single-device
+    // One active login at a time for the POS / server account only, so the same
+    // POS credential can't run two shops at once. Owner & manager are supervisory
+    // and may use multiple devices freely (no lockout when switching phone/laptop).
+    const ENFORCED_ROLES = ["snacks_staff"];
     const isExempt = authUser.email === "admin@abhinandan.in";
 
     let sessionToken = null;
 
-    if (role === "owner" && !isExempt) {
-      // Generate a new random session token
+    if (!isExempt && ENFORCED_ROLES.includes(role)) {
+      // Generate a new random session token — this rotates the DB token, which
+      // instantly invalidates any other device still holding the old one.
       sessionToken = Math.random().toString(36).substring(2) + Date.now().toString(36);
 
-      // Update the user record in Prisma
-      await prisma.user.update({
+      // updateMany (not update) so it never throws if the row is missing.
+      await prisma.user.updateMany({
         where: { supabaseId: authUser.id },
         data: { sessionToken },
       });
 
-      // Notify any other open device for this owner to log out immediately.
+      // Notify any other open device for this account to log out immediately.
       await supabaseAdmin
         .channel(`session-${authUser.id}`)
         .send({ type: "broadcast", event: "revoked", payload: { sessionToken } })

@@ -7,7 +7,12 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const supabase = createClient();
-    const { data: { user: authUser } } = await supabase.auth.getUser();
+    // getSession() reads the token locally (no network refresh / rotation), so
+    // the guard's frequent polling can't race the middleware's token refresh.
+    // This is only a profile lookup for the session guard — middleware remains
+    // the real auth boundary for protected routes.
+    const { data: { session } } = await supabase.auth.getSession();
+    const authUser = session?.user ?? null;
 
     if (!authUser) {
       return NextResponse.json({ user: null });

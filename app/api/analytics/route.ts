@@ -124,11 +124,11 @@ export async function GET(req: NextRequest) {
 
     // ── Pending tokens + live queue (current business day) ────────────────────
     const pendingTokenCount = await prisma.token.count({
-      where: { date: todayStr, status: { in: ["awaiting_payment", "pending", "preparing", "ready"] } },
+      where: { date: todayStr, status: { in: ["awaiting_payment", "pending", "preparing", "ready"] }, order: { status: { not: "cancelled" } } },
     });
 
     const liveTokens = await prisma.token.findMany({
-      where: { date: todayStr, status: { not: "served" } },
+      where: { date: todayStr, status: { not: "served" }, order: { status: { not: "cancelled" } } },
       orderBy: { tokenNumber: "asc" },
       take: 8,
       include: { order: { include: { items: { include: { menuItem: true } } } } },

@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
           tokenNumber,
           orderId: order.id,
           status: tokenStatus,
+          source: "counter",
           total,
           paymentMethod: storedPaymentMethod,
           items: order.items.map((it) => ({

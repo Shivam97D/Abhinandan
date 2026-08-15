@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
+import { enableDemo, disableDemo } from "@/lib/demo/config";
 
 const ROLE_ROUTES: Record<string, string> = {
   owner:           "/dashboard",
@@ -23,9 +24,18 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const reason = searchParams.get("reason");
 
+  // Enter the interactive product demo: flip on demo mode, then hard-navigate so
+  // the client runtime patches fetch before the dashboard's first data load.
+  const enterDemo = () => {
+    enableDemo();
+    window.location.href = "/dashboard";
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username || !password) { setError("Enter username and password"); return; }
+    // Clear any leftover demo cookie so a real login never runs in demo mode.
+    disableDemo();
     setLoading(true);
     setError("");
 
@@ -42,20 +52,28 @@ function LoginForm() {
 
     const role = (data.user?.user_metadata?.role as string) || "owner";
 
-    // Set up owner single-device session (exempting the developer admin account)
-    if (role === "owner" && email !== "admin@abhinandan.in") {
+    // Register a single-session token for the POS / server account only — one
+    // active POS login at a time. Owner & manager are multi-device.
+    if (role === "snacks_staff" && email !== "admin@abhinandan.in") {
+      // Pass the freshly-issued access token explicitly so the endpoint never
+      // depends on the login cookie being propagated yet (that race is what
+      // caused false logouts on a second device). Clear any stale token so a
+      // failed sync can't leave localStorage out of step with the DB.
       try {
-        const sRes = await fetch("/api/auth/session", { method: "POST" });
-        if (sRes.ok) {
-          const { sessionToken } = await sRes.json();
-          if (sessionToken) {
-            // Stored in localStorage (reliable on mobile, no cookie race). The
-            // session guard compares this against the DB token to enforce one device.
-            localStorage.setItem("owner_session_token", sessionToken);
-          }
+        const accessToken = data.session?.access_token ?? "";
+        const sRes = await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        const j = sRes.ok ? await sRes.json().catch(() => null) : null;
+        if (j?.sessionToken) {
+          localStorage.setItem("owner_session_token", j.sessionToken);
+        } else {
+          localStorage.removeItem("owner_session_token");
         }
       } catch (err) {
         console.error("Failed to establish session token:", err);
+        localStorage.removeItem("owner_session_token");
       }
     }
 
@@ -211,6 +229,29 @@ function LoginForm() {
           >
             Customer? Tap here to order ↗
           </Link>
+
+          {/* ── Product demo entry ─────────────────────────────────────────── */}
+          <div className="mt-8 pt-6 border-t border-[var(--border-warm)]">
+            <p className="text-center text-xs text-[var(--muted-warm)] mb-3">
+              Just exploring? No account needed.
+            </p>
+            <button
+              type="button"
+              onClick={enterDemo}
+              className="w-full h-12 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all"
+              style={{
+                background: "var(--maroon-deep)",
+                color: "var(--gold-pale)",
+                border: "1px solid var(--brown)",
+                boxShadow: "0 4px 16px rgba(45,10,10,0.18)",
+              }}
+            >
+              🎬 See the Full Demo
+            </button>
+            <p className="mt-2 text-center text-[11px] text-[var(--muted-warm)]">
+              Opens the complete app with sample data — nothing real is touched.
+            </p>
+          </div>
         </form>
       </div>
     </div>

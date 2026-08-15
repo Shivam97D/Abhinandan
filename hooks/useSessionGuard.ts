@@ -30,7 +30,8 @@ export function useSessionGuard() {
         const res = await fetch("/api/users/me", { cache: "no-store" });
         const d = await res.json();
         if (cancelled || !d.user) return null;
-        if (d.user.role === "owner" && d.user.sessionToken) {
+        // Enforce for any account that has a DB token (admin has none -> exempt).
+        if (d.user.sessionToken) {
           const local = localStorage.getItem(TOKEN_KEY);
           // Only a clear conflict logs out: we have a token and it's been superseded.
           if (local && local !== d.user.sessionToken) { await logout(); return null; }

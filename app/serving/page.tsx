@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import { Loader2, Flame, Sparkles, Check, Clock, UtensilsCrossed, Volume2, VolumeX } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
+import { useSessionGuard } from "@/hooks/useSessionGuard";
 
 type OrderItem = { id: string; qty: number; price: number; menuItem: { name: string } };
 type TokenEntry = {
@@ -91,6 +92,7 @@ function ElapsedTimer({ startTime }: { startTime: string }) {
 }
 
 export default function ServingPage() {
+  useSessionGuard();
   const [queue, setQueue] = useState<TokenEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
