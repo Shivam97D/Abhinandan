@@ -28,7 +28,7 @@
 | A5 | Route-level access guard | Owner / Staff | ✅ Done | Locked section_manager to `/serving` only; owner gets full access |
 | A6 | Phone OTP login (alternative) | Staff | 💡 Planned | Supabase supports it; add when staff onboarding is set up |
 | A7 | Auto-logout on inactivity | Staff | 💡 Planned | 8-hour session for counter staff |
-| A8 | Roles read from Supabase app_metadata (not user-editable user_metadata) | All staff | ✅ Done | Closes self-promotion via `supabase.auth.updateUser`. Needs `scripts/migrate-app-metadata.mjs --apply` before deploy |
+| A8 | Roles read from Supabase app_metadata (not user-editable user_metadata) | All staff | ✅ Done | Closes self-promotion via `supabase.auth.updateUser`. Live accounts on the new DB were created with app_metadata (dry run of `scripts/migrate-app-metadata.mjs`: 0 to change) |
 
 ---
 
@@ -179,7 +179,9 @@
 | DM6 | Self-maintaining history (35 days, tops up to now) + daily restore of menu/settings/logins | System | ✅ Done | `ensureDemoShop()` on login page, `/api/tokens`, `/api/analytics`; DB-claimed so no duplicates |
 | DM7 | Demo guards: no payable UPI link/QR, staff list read-only, no photo upload, no sign-up, sample dishes can't be deleted, shop identity locked | System | ✅ Done | |
 | DM8 | "Demo shop" card + Switch role in the sidebar; DEMO chip in POS / Kitchen / Customer headers | Prospect | ✅ Done | Replaces the old floating "Demo Mode" pill |
-| DM9 | Demo deployed on Vercel (`abhinandan-demo`) | Owner | 🚫 Blocked | The Supabase project behind the app no longer resolves (DNS NXDOMAIN); live app is down too. Needs project restore or new credentials |
+| DM9 | Demo deployed on Vercel (`abhinandan-demo`) | Owner | ✅ Done | https://abhinandan-demo.vercel.app — deploys from GitHub `main` alongside the live project (P25) |
+| DM10 | Daily DB keep-alive (private Vercel Schedule `db-keepalive`, 04:30 IST) | — | ✅ Done | Stops the free Supabase project pausing (cause of the Dec 2026 outage); on the demo also runs the daily restore |
+| DM11 | Row-level security on every table | — | ✅ Done | Supabase Data API exposed `public` tables to the browser anon key; RLS on, no policies (Prisma as owner unaffected) |
 
 ## REPORTING & ANALYTICS
 

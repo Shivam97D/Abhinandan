@@ -5,7 +5,8 @@
 // "pending" account could promote itself to owner.
 //
 // For every live-shop auth account this sets app_metadata = { role, tenant: "live" }:
-//   role = the owner-assigned role in the live `public."User"` table when the
+//   role = the role already in app_metadata if there is one, else the
+//          owner-assigned role in the live `public."User"` table when the
 //          account has a row there, otherwise "pending" (no access, as before).
 // Demo-shop accounts (app_metadata.tenant === "demo") are left untouched.
 //
@@ -54,7 +55,10 @@ try {
   let changed = 0;
   for (const u of users) {
     if (u.app_metadata?.tenant === "demo") continue;
-    const role = roleBySupabaseId.get(u.id) ?? "pending";
+    // A role already in app_metadata was written by trusted server code (staff
+    // route, setup-auth) — keep it. Accounts without a profile row (e.g. the
+    // POS "server" login) would otherwise be demoted to pending.
+    const role = u.app_metadata?.role ?? roleBySupabaseId.get(u.id) ?? "pending";
     const already = u.app_metadata?.role === role && u.app_metadata?.tenant === "live";
     console.log(`${already ? "  ok  " : apply ? " set  " : " plan "} ${u.email?.padEnd(32)} → ${role}`);
     if (already) continue;
