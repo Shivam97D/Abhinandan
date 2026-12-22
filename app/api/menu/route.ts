@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { isSampleMenuItem } from "@/lib/demo/shop";
 
 export const dynamic = "force-dynamic";
 
 async function triggerMenuBroadcast() {
   await supabaseAdmin
-    .channel("menu")
+    .channel(rt("menu"))
     .send({
       type: "broadcast",
       event: "menu_update",
@@ -97,6 +99,15 @@ export async function DELETE(req: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: "id is required" }, { status: 400 });
+    }
+
+    // Keep the shared demo usable for the next visitor: its sample dishes can be
+    // edited or marked unavailable (restored daily), but not deleted.
+    if (IS_DEMO_SHOP && isSampleMenuItem(id)) {
+      return NextResponse.json(
+        { error: "Sample dishes can't be deleted in the demo. Try marking it unavailable, or add your own item and delete that." },
+        { status: 403 },
+      );
     }
 
     await prisma.menuItem.delete({ where: { id } });

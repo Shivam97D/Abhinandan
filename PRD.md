@@ -70,6 +70,8 @@ Abhinandan Centre serves high-quality local snacks (Vada Pav, Poha, Upma, Shira,
 - **BR3 (Manager Lock):** Users with the `section_manager` role (Manager) are strictly restricted to the `/serving` page. Any attempt to navigate elsewhere is intercepted and redirected back to `/serving`.
 - **BR4 (Realtime Muting):** When an order is marked as `served` from the counter or serving console, any loop chiming on the customer's `/order/token` page must stop immediately in real time.
 - **BR5 (Clean reset):** All database transactions must resets tokens daily to start clean from token #1.
+- **BR6 (Demo isolation, added 2026-12-22):** The public demo is a separate deployment of the same code (`NEXT_PUBLIC_DEMO_SHOP=1`) that only uses the `demo` Postgres schema, `demo-` prefixed realtime channels and Supabase accounts whose `app_metadata.tenant` is `demo`. The live shop rejects every demo account and the demo rejects every live account. No demo screen may render a payable UPI link or QR.
+- **BR7 (Trusted roles, added 2026-12-22):** Access role and tenant are read only from Supabase `app_metadata` (service-role writable). `user_metadata` is user-editable and is never used for access decisions.
 
 ---
 
@@ -78,6 +80,13 @@ Abhinandan Centre serves high-quality local snacks (Vada Pav, Poha, Upma, Shira,
 ### 5.1 Authentication & access
 - Owner and Manager log in with their respective usernames (`Owner` and `Manager`) at `/login`.
 - Role routing redirects `owner` to `/dashboard` and `section_manager` to `/serving`.
+
+### 5.1a Demo shop (added 2026-12-22)
+- One shared, always-on sample shop for prospective customers, reached from the live login page's "See the Full Demo" button (`NEXT_PUBLIC_DEMO_URL`).
+- The demo login page lists every role under the Sign In button and signs in with one tap: **Owner** (`owner`), **POS Counter** (`counter`), **Kitchen** (`kitchen`), all with password `nyahari123`, plus **Customer** (no login, opens `/order`).
+- Everyone shares the same demo shop, so a customer's order appears live for the owner, POS and kitchen.
+- 33 sample dishes, each with a matching photo (credits at `/credits`); 35 days of generated order history that tops itself up to "now".
+- Self-maintaining: once per business day the menu, settings and demo logins are restored. Staff edits, photo upload, sign-up and deleting sample dishes are disabled in the demo.
 
 ### 5.2 Core features
 - **Counter POS**: Fast billing, receipt printing toggle, customer phone input. See `FEATURES.md#c1`.

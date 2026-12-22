@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
 import { businessDate } from "@/lib/businessDay";
+import { rt } from "@/lib/demoShop";
+import { ensureDemoShop } from "@/lib/demo/shop";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +11,7 @@ const VALID_STATUSES = ["awaiting_payment", "pending", "preparing", "ready", "se
 
 export async function GET() {
   try {
+    await ensureDemoShop(); // no-op on the live shop
     const settings = await prisma.shopSettings.findUnique({
       where: { id: "default" },
       select: { tokenResetTime: true },
@@ -56,7 +59,7 @@ export async function PATCH(req: NextRequest) {
       const orderStatus = orderAction === "unconfirm" ? "cancelled" : "pending";
       await prisma.order.update({ where: { id: tok.orderId }, data: { status: orderStatus } });
       await supabaseAdmin
-        .channel("tokens")
+        .channel(rt("tokens"))
         .send({ type: "broadcast", event: "order_status", payload: { tokenId, orderStatus, tokenNumber: tok.tokenNumber } })
         .catch(() => {});
       return NextResponse.json({ success: true });
@@ -83,7 +86,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     await supabaseAdmin
-      .channel("tokens")
+      .channel(rt("tokens"))
       .send({
         type: "broadcast",
         event: "token_update",

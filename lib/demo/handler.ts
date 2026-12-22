@@ -1,3 +1,5 @@
+// SUPERSEDED (2026-12-22): the demo is now a real shared shop (lib/demo/shop.ts on
+// its own deployment). Nothing imports this in-browser mock any more.
 // ─── Demo API handler ────────────────────────────────────────────────────────
 // Answers every /api/* request from the in-memory demo store, matching the real
 // route response shapes. Returns a Response, or null when the path isn't an API

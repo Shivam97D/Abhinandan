@@ -5,6 +5,8 @@ import { Loader2, Flame, Sparkles, Check, Clock, UtensilsCrossed, Volume2, Volum
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { DemoHeaderChip } from "@/lib/demo/runtime";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 
 type OrderItem = { id: string; qty: number; price: number; menuItem: { name: string } };
 type TokenEntry = {
@@ -124,7 +126,7 @@ export default function ServingPage() {
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel("tokens")
+      .channel(rt("tokens"))
       .on("broadcast", { event: "new_order" }, ({ payload }) => {
         if (["pending", "preparing", "ready"].includes(payload.status)) {
           loadQueue();
@@ -228,7 +230,8 @@ export default function ServingPage() {
         </div>
 
         {/* Counter Pills */}
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <DemoHeaderChip />
           <div className="bg-[#FFF9E6]/10 border border-[#FCD34D]/20 rounded-xl px-3 py-1 text-center min-w-[70px]">
             <p className="text-[9px] text-[#FCD34D] font-bold uppercase tracking-wider">New</p>
             <p className="text-sm font-black text-amber-300">{counters.pending}</p>
@@ -282,6 +285,12 @@ export default function ServingPage() {
             <div>
               <p className="text-sm font-bold text-[var(--maroon-deep)]">All caught up!</p>
               <p className="text-xs text-[var(--muted-warm)] mt-1">Confirmed orders will appear here automatically.</p>
+              {IS_DEMO_SHOP && (
+                <p className="text-xs text-[var(--brown)] mt-3 max-w-xs mx-auto">
+                  Demo tip: place an order from the <a href="/order" target="_blank" rel="noopener noreferrer" className="underline font-semibold">customer menu</a>,
+                  confirm its payment at the POS, and it lands here live.
+                </p>
+              )}
             </div>
           </div>
         ) : (

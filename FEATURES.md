@@ -28,6 +28,7 @@
 | A5 | Route-level access guard | Owner / Staff | ✅ Done | Locked section_manager to `/serving` only; owner gets full access |
 | A6 | Phone OTP login (alternative) | Staff | 💡 Planned | Supabase supports it; add when staff onboarding is set up |
 | A7 | Auto-logout on inactivity | Staff | 💡 Planned | 8-hour session for counter staff |
+| A8 | Roles read from Supabase app_metadata (not user-editable user_metadata) | All staff | ✅ Done | Closes self-promotion via `supabase.auth.updateUser`. Needs `scripts/migrate-app-metadata.mjs --apply` before deploy |
 
 ---
 
@@ -165,6 +166,20 @@
 | M7 | Seed initial menu data | System | ✅ Done | Database seeds via `seed.ts` script |
 
 ---
+
+## DEMO SHOP (separate deployment, `NEXT_PUBLIC_DEMO_SHOP=1`)
+
+| # | Feature | User | Status | Remarks |
+|---|---------|------|--------|---------|
+| DM1 | Demo login: role cards under Sign In (Owner / POS Counter / Kitchen / Customer), one-tap sign-in, credentials shown | Prospect | ✅ Done | Verified locally (Playwright). Password `nyahari123` |
+| DM2 | One shared demo shop, synced live across roles | Prospect | ✅ Done | Customer order → POS queue → kitchen → customer "ready" screen, all realtime (verified locally) |
+| DM3 | Isolated `demo` Postgres schema + `demo-` realtime channels | System | ✅ Done | Live `public` tables untouched (verified: 0 rows written) |
+| DM4 | Tenant check (app_metadata.tenant) in middleware, login, users/me, session, staff | System | ✅ Done | Demo login on live API → 401 and vice versa (verified) |
+| DM5 | 33-item sample menu with matching photos (`public/photos/menu/`) + `/credits` attribution | Prospect | ✅ Done | Wikimedia Commons, CC BY-SA 4.0 / public domain |
+| DM6 | Self-maintaining history (35 days, tops up to now) + daily restore of menu/settings/logins | System | ✅ Done | `ensureDemoShop()` on login page, `/api/tokens`, `/api/analytics`; DB-claimed so no duplicates |
+| DM7 | Demo guards: no payable UPI link/QR, staff list read-only, no photo upload, no sign-up, sample dishes can't be deleted, shop identity locked | System | ✅ Done | |
+| DM8 | "Demo shop" card + Switch role in the sidebar; DEMO chip in POS / Kitchen / Customer headers | Prospect | ✅ Done | Replaces the old floating "Demo Mode" pill |
+| DM9 | Demo deployed on Vercel (`abhinandan-demo`) | Owner | 🚫 Blocked | The Supabase project behind the app no longer resolves (DNS NXDOMAIN); live app is down too. Needs project restore or new credentials |
 
 ## REPORTING & ANALYTICS
 

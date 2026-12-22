@@ -1,12 +1,30 @@
 'use client';
 
-import { useState, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, LayoutDashboard, UtensilsCrossed, ChefHat, Smartphone, ArrowRight } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
-import { enableDemo, disableDemo } from "@/lib/demo/config";
+import {
+  IS_DEMO_SHOP,
+  DEMO_ACCOUNTS,
+  DEMO_PASSWORD,
+  authRole,
+  belongsToThisShop,
+  loginEmail,
+  type DemoAccount,
+} from "@/lib/demoShop";
+
+// Public URL of the shared demo shop (a separate deployment). Set on the live
+// deployment so its login page can send prospective customers there.
+const DEMO_SHOP_URL = (process.env.NEXT_PUBLIC_DEMO_URL || "").replace(/\/+$/, "");
+
+const DEMO_ICONS: Record<DemoAccount["role"], typeof LayoutDashboard> = {
+  owner: LayoutDashboard,
+  snacks_staff: UtensilsCrossed,
+  section_manager: ChefHat,
+};
 
 const ROLE_ROUTES: Record<string, string> = {
   owner:           "/dashboard",
@@ -20,41 +38,55 @@ function LoginForm() {
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const reason = searchParams.get("reason");
 
-  // Enter the interactive product demo: flip on demo mode, then hard-navigate so
-  // the client runtime patches fetch before the dashboard's first data load.
-  const enterDemo = () => {
-    enableDemo();
-    window.location.href = "/dashboard";
-  };
+  // Demo shop: make sure the shared shop is restored and its history is current
+  // before the visitor picks a role (cheap, throttled server-side).
+  useEffect(() => {
+    if (!IS_DEMO_SHOP) return;
+    fetch("/api/demo/ensure", { method: "POST" }).catch(() => {});
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!username || !password) { setError("Enter username and password"); return; }
-    // Clear any leftover demo cookie so a real login never runs in demo mode.
-    disableDemo();
+  const signIn = async (user: string, pass: string) => {
     setLoading(true);
     setError("");
 
     const supabase = createClient();
-    const email = `${username.toLowerCase().trim()}@abhinandan.in`;
+    const email = loginEmail(user);
+    const isDemoAccount = IS_DEMO_SHOP && DEMO_ACCOUNTS.some((a) => a.username === user.toLowerCase().trim());
 
-    const { data, error: authError } = await supabase.auth.signInWithPassword({ email, password });
+    let { data, error: authError } = await supabase.auth.signInWithPassword({ email, password: pass });
 
-    if (authError) {
+    // Demo logins are public, so a visitor may have changed one's password.
+    // Ask the server to re-apply the published password once, then retry.
+    if (authError && isDemoAccount && pass === DEMO_PASSWORD) {
+      await fetch("/api/demo/ensure", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repair: true }),
+      }).catch(() => {});
+      ({ data, error: authError } = await supabase.auth.signInWithPassword({ email, password: pass }));
+    }
+
+    // An account from the other shop (demo vs live) can never sign in here.
+    const wrongShop = !authError && !belongsToThisShop(data.user);
+    if (wrongShop) await supabase.auth.signOut().catch(() => {});
+
+    if (authError || wrongShop) {
       setLoading(false);
+      setDemoBusy(null);
       setError("Invalid username or password");
       return;
     }
 
-    const role = (data.user?.user_metadata?.role as string) || "owner";
+    const role = authRole(data.user) || "pending";
 
     // Register a single-session token for the POS / server account only — one
     // active POS login at a time. Owner & manager are multi-device.
-    if (role === "snacks_staff" && email !== "admin@abhinandan.in") {
+    if (!IS_DEMO_SHOP && role === "snacks_staff" && email !== "admin@abhinandan.in") {
       // Pass the freshly-issued access token explicitly so the endpoint never
       // depends on the login cookie being propagated yet (that race is what
       // caused false logouts on a second device). Clear any stale token so a
@@ -79,6 +111,21 @@ function LoginForm() {
 
     // Unknown / pending role → no workspace yet; send to the approval screen.
     router.push(ROLE_ROUTES[role] ?? "/pending");
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!username || !password) { setError("Enter username and password"); return; }
+    await signIn(username, password);
+  };
+
+  // One tap on a demo role card fills the form (so the credentials are visible)
+  // and signs straight in.
+  const signInAsDemo = async (acc: DemoAccount) => {
+    setUsername(acc.username);
+    setPassword(DEMO_PASSWORD);
+    setDemoBusy(acc.username);
+    await signIn(acc.username, DEMO_PASSWORD);
   };
 
   return (
@@ -114,6 +161,11 @@ function LoginForm() {
               </span>
               <span className="text-xs text-[var(--gold-pale)]/50 tracking-wider uppercase">Snacks Centre</span>
             </div>
+            {IS_DEMO_SHOP && (
+              <span className="ml-1 self-start rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wider bg-[var(--amber-brand)] text-[var(--maroon-deep)]">
+                DEMO SHOP
+              </span>
+            )}
           </div>
 
           <div className="flex-1 flex flex-col justify-center mt-10 md:mt-0">
@@ -142,7 +194,7 @@ function LoginForm() {
       </div>
 
       {/* ── Right: login form ─────────────────────────────── */}
-      <div className="flex-1 bg-[var(--gold-bg)] flex items-center justify-center p-8">
+      <div className="flex-1 bg-[var(--gold-bg)] flex items-center justify-center p-8 md:overflow-y-auto">
         <form onSubmit={handleSubmit} className="w-full max-w-[360px]">
 
           {reason === "session_expired" && (
@@ -152,8 +204,10 @@ function LoginForm() {
           )}
 
           <div className="mb-8">
-            <h1 className="text-2xl font-bold text-[var(--maroon-deep)]">Welcome Back</h1>
-            <p className="text-sm text-[var(--muted-warm)] mt-1">Sign in to your staff panel</p>
+            <h1 className="text-2xl font-bold text-[var(--maroon-deep)]">{IS_DEMO_SHOP ? "Explore the Demo Shop" : "Welcome Back"}</h1>
+            <p className="text-sm text-[var(--muted-warm)] mt-1">
+              {IS_DEMO_SHOP ? "Pick a role below, or sign in with a demo account" : "Sign in to your staff panel"}
+            </p>
             <div className="h-0.5 w-10 bg-[var(--amber-brand)] mt-3" />
           </div>
 
@@ -165,7 +219,7 @@ function LoginForm() {
               <input
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. suresh, ramesh, sunita"
+                placeholder={IS_DEMO_SHOP ? "owner, counter or kitchen" : "e.g. suresh, ramesh, sunita"}
                 autoComplete="username"
                 className="w-full h-12 px-4 bg-white border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:border-[var(--brown)] focus:ring-2 focus:ring-[var(--amber-brand)]/20 outline-none transition"
               />
@@ -216,42 +270,108 @@ function LoginForm() {
             Role is auto-detected from your username
           </p>
 
-          <Link
-            href="/signup"
-            className="block mt-4 text-center text-sm font-semibold text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
-          >
-            New staff? Create an account →
-          </Link>
+          {IS_DEMO_SHOP ? (
+            /* ── Demo accounts: tap a role to sign straight in ─────────────── */
+            <div className="mt-6 pt-5 border-t border-[var(--border-warm)]">
+              <p className="text-xs font-bold uppercase tracking-wide text-[var(--ink)]">Demo accounts</p>
+              <p className="text-[11px] text-[var(--muted-warm)] mt-0.5 mb-3">
+                Tap a role to sign in. Password for every staff role: <b className="font-mono text-[var(--maroon-deep)]">{DEMO_PASSWORD}</b>
+              </p>
+              <div className="space-y-2">
+                {DEMO_ACCOUNTS.map((acc) => {
+                  const Icon = DEMO_ICONS[acc.role];
+                  const busy = demoBusy === acc.username;
+                  return (
+                    <button
+                      key={acc.username}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => signInAsDemo(acc)}
+                      className="w-full flex items-center gap-3 rounded-xl border border-[var(--border-warm)] bg-white px-3 py-2.5 text-left hover:border-[var(--amber-brand)] hover:shadow-sm transition-all disabled:opacity-60"
+                    >
+                      <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--maroon-deep)] text-[var(--gold-pale)]">
+                        <Icon size={17} />
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">{acc.title}</span>
+                        <span className="block text-[11px] text-[var(--muted-warm)] leading-snug truncate">{acc.subtitle}</span>
+                        <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">
+                          {acc.username} · {DEMO_PASSWORD}
+                        </span>
+                      </span>
+                      <span className="text-xs font-bold text-[var(--amber-brand)] shrink-0">
+                        {busy ? "…" : <ArrowRight size={16} />}
+                      </span>
+                    </button>
+                  );
+                })}
 
-          <Link
-            href="/order"
-            className="block mt-3 text-center text-sm text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
-          >
-            Customer? Tap here to order ↗
-          </Link>
+                <Link
+                  href="/order"
+                  className="w-full flex items-center gap-3 rounded-xl border border-dashed border-[var(--amber-brand)] bg-[var(--amber-brand)]/5 px-3 py-2.5 text-left hover:bg-[var(--amber-brand)]/10 transition-all"
+                >
+                  <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--amber-brand)] text-[var(--maroon-deep)]">
+                    <Smartphone size={17} />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">Customer</span>
+                    <span className="block text-[11px] text-[var(--muted-warm)] leading-snug">Scan-and-order menu, token &amp; live status</span>
+                    <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">no login needed</span>
+                  </span>
+                  <ArrowRight size={16} className="text-[var(--amber-brand)] shrink-0" />
+                </Link>
+              </div>
 
-          {/* ── Product demo entry ─────────────────────────────────────────── */}
-          <div className="mt-8 pt-6 border-t border-[var(--border-warm)]">
-            <p className="text-center text-xs text-[var(--muted-warm)] mb-3">
-              Just exploring? No account needed.
-            </p>
-            <button
-              type="button"
-              onClick={enterDemo}
-              className="w-full h-12 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all"
-              style={{
-                background: "var(--maroon-deep)",
-                color: "var(--gold-pale)",
-                border: "1px solid var(--brown)",
-                boxShadow: "0 4px 16px rgba(45,10,10,0.18)",
-              }}
-            >
-              🎬 See the Full Demo
-            </button>
-            <p className="mt-2 text-center text-[11px] text-[var(--muted-warm)]">
-              Opens the complete app with sample data — nothing real is touched.
-            </p>
-          </div>
+              <div className="mt-4 text-[11px] leading-relaxed text-[var(--muted-warm)] bg-white/70 border border-[var(--border-warm)] rounded-xl p-3">
+                <b className="text-[var(--ink)]">One shared shop.</b> Everyone who opens this demo uses the same sample shop, so an
+                order placed as <b>Customer</b> appears live for the <b>Owner</b>, <b>POS</b> and <b>Kitchen</b>. Try the customer
+                menu on your phone and the owner dashboard on your laptop. Sample data only, no real payments, and it resets daily.
+              </div>
+              <Link href="/credits" className="block mt-3 text-center text-[11px] text-[var(--muted-warm)] hover:text-[var(--brown)]">
+                Food photo credits
+              </Link>
+            </div>
+          ) : (
+            <>
+              <Link
+                href="/signup"
+                className="block mt-4 text-center text-sm font-semibold text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
+              >
+                New staff? Create an account →
+              </Link>
+
+              <Link
+                href="/order"
+                className="block mt-3 text-center text-sm text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
+              >
+                Customer? Tap here to order ↗
+              </Link>
+
+              {/* ── Product demo entry: opens the separate, shared demo shop ── */}
+              {DEMO_SHOP_URL && (
+                <div className="mt-8 pt-6 border-t border-[var(--border-warm)]">
+                  <p className="text-center text-xs text-[var(--muted-warm)] mb-3">
+                    Just exploring? No account needed.
+                  </p>
+                  <a
+                    href={`${DEMO_SHOP_URL}/login`}
+                    className="w-full h-12 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all"
+                    style={{
+                      background: "var(--maroon-deep)",
+                      color: "var(--gold-pale)",
+                      border: "1px solid var(--brown)",
+                      boxShadow: "0 4px 16px rgba(45,10,10,0.18)",
+                    }}
+                  >
+                    🎬 See the Full Demo
+                  </a>
+                  <p className="mt-2 text-center text-[11px] text-[var(--muted-warm)]">
+                    Opens a separate sample shop with ready-made logins for every role. Nothing real is touched.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
         </form>
       </div>
     </div>

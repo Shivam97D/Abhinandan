@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { DEMO_COOKIE } from '@/lib/demo/config'
+import { IS_DEMO_SHOP, authRole, belongsToThisShop } from '@/lib/demoShop'
 
 // ── Page routes that require a logged-in staff user ──────────────────────────
 const PROTECTED_PAGES = ['/dashboard', '/counter', '/orders', '/menu', '/reports', '/staff', '/settings', '/serving']
@@ -29,6 +29,8 @@ function isPublicApi(pathname: string, method: string): boolean {
   if (pathname === '/api/auth/signup' && method === 'POST') return true     // public staff self-signup (creates a pending account)
   if (pathname === '/api/users/me' && method === 'GET') return true        // returns { user: null } when signed out
   if (pathname === '/api/admin/setup-auth' && method === 'POST') return true // route self-gates with ADMIN_SETUP_SECRET
+  // Demo deployment only: keep the shared demo shop healthy / repair its public logins.
+  if (IS_DEMO_SHOP && pathname === '/api/demo/ensure' && method === 'POST') return true
   return false
 }
 
@@ -78,14 +80,6 @@ export async function middleware(request: NextRequest) {
   const isPrefetch = request.headers.get('next-router-prefetch') === '1' || purpose.includes('prefetch')
   if (isPrefetch && !pathname.startsWith('/api')) return NextResponse.next({ request })
 
-  // ── Demo mode: let a demo visitor into every staff PAGE without a real login.
-  // Scope is deliberately pages-only — the client runtime answers all /api calls
-  // locally, so real API routes stay default-denied and a forged demo cookie can
-  // never read or write the live database.
-  if (request.cookies.get(DEMO_COOKIE)?.value === '1' && !pathname.startsWith('/api')) {
-    return NextResponse.next({ request })
-  }
-
   // ── API routes: default-deny, JSON responses ──────────────────────────────
   if (pathname.startsWith('/api')) {
     // Public allowlist short-circuits before any auth lookup (keeps the
@@ -94,15 +88,20 @@ export async function middleware(request: NextRequest) {
       return NextResponse.next({ request })
     }
 
-    // Everything else requires a network-validated user.
+    // Everything else requires a network-validated user OF THIS SHOP. A demo-shop
+    // account is treated as signed-out on the live deployment (and vice versa), so
+    // the publicly listed demo logins can never reach the real shop's data.
     const { supabase, getResponse } = makeClient(request)
-    const { data: { user } } = await supabase.auth.getUser()
+    const { data: { user: authUser } } = await supabase.auth.getUser()
+    const user = belongsToThisShop(authUser) ? authUser : null
 
     if (!user) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
     }
 
-    const role = user.user_metadata?.role
+    // Role comes from app_metadata (service-role controlled). user_metadata is
+    // editable by the user themselves and is never trusted for access.
+    const role = authRole(user) ?? ''
     // Pending / unassigned accounts have no API access at all.
     if (!VALID_ROLES.includes(role)) {
       return NextResponse.json({ error: 'Account pending role assignment' }, { status: 403 })
@@ -128,7 +127,8 @@ export async function middleware(request: NextRequest) {
   const { supabase, getResponse } = makeClient(request)
   // getUser() validates the session against the Supabase Auth server (not just
   // a local JWT decode) so route protection cannot be spoofed with a stale token.
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user: authUser } } = await supabase.auth.getUser()
+  const user = belongsToThisShop(authUser) ? authUser : null
 
   const isProtected = PROTECTED_PAGES.some(p => pathname.startsWith(p))
 
@@ -137,7 +137,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user) {
-    const role = user.user_metadata?.role
+    const role = authRole(user) ?? ''
     if (!VALID_ROLES.includes(role)) {
       // Pending / unassigned account: only the /pending screen is allowed.
       if (pathname !== '/pending' && (isProtected || pathname === '/login')) {
@@ -166,6 +166,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   // Run on everything except static assets and the public customer pages.
   // `order(?:/|$)` excludes /order and /order/token but NOT the staff /orders
-  // page; `token/` excludes the customer /token/[id] status page.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|manifest.json|icons|order(?:/|$)|token/).*)'],
+  // page; `token/` excludes the customer /token/[id] status page; `photos/` is
+  // the public menu photo folder (no auth needed for static images).
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|manifest.json|icons|photos/|order(?:/|$)|token/).*)'],
 }

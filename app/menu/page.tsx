@@ -7,6 +7,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { createClient } from "@/utils/supabase/client";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 
 type Section = "snacks";
 
@@ -68,7 +69,7 @@ export default function MenuPage() {
 
     const supabase = createClient();
     const channel = supabase
-      .channel("menu")
+      .channel(rt("menu"))
       .on("broadcast", { event: "menu_update" }, () => {
         load(true); // Load silently in the background
       })
@@ -131,7 +132,16 @@ export default function MenuPage() {
   const deleteItem = async (id: string) => {
     setItems((prev) => prev.filter((i) => i.id !== id));
     setDeleteConfirm(null);
-    await fetch(`/api/menu?id=${id}`, { method: "DELETE" }).catch(() => { load(); });
+    try {
+      const res = await fetch(`/api/menu?id=${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "Could not delete this item.");
+        load();
+      }
+    } catch {
+      load();
+    }
   };
 
   const save = async () => {
@@ -351,7 +361,10 @@ export default function MenuPage() {
               {/* Image upload */}
               <div className="mb-4">
                 <p className="text-xs font-semibold text-[var(--ink)] mb-2 uppercase tracking-wide">Product Photo</p>
-                <button type="button" onClick={() => fileRef.current?.click()}
+                {IS_DEMO_SHOP && (
+                  <p className="text-[11px] text-[var(--muted-warm)] mb-2">Photo upload is turned off in the demo shop. Items can still be added without a photo.</p>
+                )}
+                <button type="button" disabled={IS_DEMO_SHOP} onClick={() => fileRef.current?.click()}
                   className="w-full h-36 rounded-xl border-2 border-dashed border-[var(--border-warm)] bg-[var(--gold-pale)]/40 flex flex-col items-center justify-center gap-2 overflow-hidden hover:bg-[var(--gold-pale)]/60 transition-colors">
                   {form.imageUrl ? (
                     <img src={form.imageUrl} alt="preview" className="w-full h-full object-cover rounded-xl" />

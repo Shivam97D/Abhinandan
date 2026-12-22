@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,15 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
+
+    // Demo shop: the shop identity, UPI and token-reset time are shared by every
+    // visitor, so they stay fixed; toggles and shift timings can be changed (all
+    // settings are restored daily).
+    if (IS_DEMO_SHOP) {
+      for (const k of ["shopName", "location", "phone", "email", "gstNumber", "fssaiNumber", "website", "upiId", "upiMerchantName", "tokenResetTime"]) {
+        delete body[k];
+      }
+    }
 
     // Build a safe, typed payload
     const data = {

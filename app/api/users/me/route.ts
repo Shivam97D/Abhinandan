@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/utils/supabase/server";
+import { authRole, belongsToThisShop } from "@/lib/demoShop";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,9 @@ export async function GET() {
     // This is only a profile lookup for the session guard — middleware remains
     // the real auth boundary for protected routes.
     const { data: { session } } = await supabase.auth.getSession();
-    const authUser = session?.user ?? null;
+    const sessionUser = session?.user ?? null;
+    // An account from the other shop (demo vs live) is treated as signed out here.
+    const authUser = belongsToThisShop(sessionUser) ? sessionUser : null;
 
     if (!authUser) {
       return NextResponse.json({ user: null });
@@ -29,7 +32,7 @@ export async function GET() {
         user: {
           id: authUser.id,
           name: authUser.user_metadata?.name ?? authUser.email?.split("@")[0] ?? "Staff",
-          role: authUser.user_metadata?.role ?? "pending",
+          role: authRole(authUser) ?? "pending",
           section: null,
           phone: null,
           supabaseId: authUser.id,

@@ -1,134 +1,75 @@
 "use client";
 
-// ─── Demo runtime ────────────────────────────────────────────────────────────
-// Installed once from the root layout. When demo mode is active it:
-//   1. Monkeypatches window.fetch so every /api/* call is answered locally from
-//      the in-memory demo store (no real network, no real credentials).
-//   2. Renders a persistent "Demo Mode" banner with an Exit button.
-//
-// The fetch patch is installed at MODULE-EVAL time (the earliest client moment,
-// before any page component's effects run) so the very first data fetch on the
-// landing screen is already intercepted.
+// ─── Demo shop UI bits ───────────────────────────────────────────────────────
+// Render only on the demo deployment (NEXT_PUBLIC_DEMO_SHOP=1). No floating
+// overlay: the demo notice lives inside the owner sidebar, and screens without a
+// sidebar (POS, Kitchen, Customer) get a small chip in their own header. Both
+// offer "Switch role", which signs out and returns to the demo login page where
+// the Owner / POS / Kitchen / Customer shortcuts are.
 
-import { useEffect, useState } from "react";
-import { isDemo, disableDemo } from "./config";
-import { handleDemoRequest } from "./handler";
+import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
+import { createClient } from "@/utils/supabase/client";
 
-declare global {
-  interface Window {
-    __nyahariDemoPatched?: boolean;
-  }
-}
-
-function installFetchPatch() {
-  if (typeof window === "undefined" || window.__nyahariDemoPatched) return;
-  window.__nyahariDemoPatched = true;
-
-  const original = window.fetch.bind(window);
-
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+function useSwitchRole() {
+  const [busy, setBusy] = useState(false);
+  const switchRole = async () => {
+    setBusy(true);
     try {
-      if (isDemo()) {
-        // Normalise the URL and method across the three fetch call styles.
-        let urlStr: string;
-        let method = init?.method || "GET";
-        if (typeof input === "string") urlStr = input;
-        else if (input instanceof URL) urlStr = input.toString();
-        else { urlStr = input.url; method = input.method || method; }
-
-        const url = new URL(urlStr, window.location.origin);
-        if (url.pathname.startsWith("/api/")) {
-          // Parse a JSON body if one was provided.
-          let body: unknown = undefined;
-          const raw = init?.body ?? (input instanceof Request ? undefined : undefined);
-          if (typeof raw === "string" && raw.length) {
-            try { body = JSON.parse(raw); } catch { body = raw; }
-          }
-          const res = await handleDemoRequest(url, method, body);
-          if (res) return res;
-        }
-      }
-    } catch (e) {
-      // Never let the demo layer break a page — fall through to real fetch.
-      console.warn("[demo] fetch intercept error, passing through:", e);
+      await createClient().auth.signOut();
+    } catch {
+      /* already signed out */
     }
-    return original(input, init);
-  };
-}
-
-// Install as early as possible on the client.
-if (typeof window !== "undefined" && isDemo()) {
-  installFetchPatch();
-}
-
-export function DemoRuntime() {
-  const [active, setActive] = useState(false);
-
-  useEffect(() => {
-    if (isDemo()) {
-      installFetchPatch(); // backstop in case module eval raced the cookie
-      setActive(true);
+    try {
+      localStorage.removeItem("owner_session_token");
+    } catch {
+      /* ignore */
     }
-  }, []);
-
-  if (!active) return null;
-
-  const exit = () => {
-    disableDemo();
     window.location.href = "/login";
   };
+  return { busy, switchRole };
+}
 
+/** Demo notice + "Switch role" shown above the user footer in the sidebar. */
+export function DemoSidebarCard() {
+  const { busy, switchRole } = useSwitchRole();
+  if (!IS_DEMO_SHOP) return null;
   return (
-    <div
-      style={{
-        position: "fixed",
-        bottom: "16px",
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: 2147483647,
-        display: "flex",
-        alignItems: "center",
-        gap: "12px",
-        padding: "8px 10px 8px 16px",
-        borderRadius: "9999px",
-        background: "var(--maroon-deep, #2D0A0A)",
-        color: "var(--gold-pale, #F5D79E)",
-        boxShadow: "0 8px 30px rgba(45,10,10,0.45)",
-        border: "1px solid rgba(245,215,158,0.25)",
-        fontSize: "13px",
-        fontWeight: 600,
-        maxWidth: "92vw",
-      }}
-    >
-      <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", whiteSpace: "nowrap" }}>
-        <span
-          style={{
-            width: "8px",
-            height: "8px",
-            borderRadius: "9999px",
-            background: "var(--amber-brand, #E8920A)",
-            boxShadow: "0 0 0 3px rgba(232,146,10,0.25)",
-          }}
-        />
-        <span className="hidden sm:inline">Demo Mode · sample data, no real account</span>
-        <span className="sm:hidden">Demo Mode</span>
-      </span>
+    <div className="mx-3 mb-3 rounded-xl p-3 shrink-0 border border-[var(--amber-brand)]/30 bg-[var(--amber-brand)]/10">
+      <div className="flex items-center gap-2">
+        <span className="w-2 h-2 rounded-full bg-[var(--amber-brand)] shadow-[0_0_0_3px_rgba(232,146,10,0.25)]" />
+        <span className="text-[11px] font-bold tracking-wider text-[var(--gold-pale)]">DEMO SHOP</span>
+      </div>
+      <p className="mt-1.5 text-[11px] leading-snug text-[var(--gold-pale)]/60">
+        Shared sample shop, not a real business. Orders sync live across every role.
+      </p>
       <button
-        onClick={exit}
-        style={{
-          background: "var(--amber-brand, #E8920A)",
-          color: "var(--maroon-deep, #2D0A0A)",
-          border: "none",
-          borderRadius: "9999px",
-          padding: "6px 14px",
-          fontSize: "12px",
-          fontWeight: 700,
-          cursor: "pointer",
-          whiteSpace: "nowrap",
-        }}
+        onClick={switchRole}
+        disabled={busy}
+        className="mt-2.5 w-full h-8 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 bg-[var(--amber-brand)] text-[var(--maroon-deep)] hover:brightness-105 transition disabled:opacity-60"
       >
-        Exit demo
+        <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
+        Switch role
       </button>
     </div>
+  );
+}
+
+/** Compact demo chip for headers on screens that have no sidebar. */
+export function DemoHeaderChip({ className = "" }: { className?: string }) {
+  const { busy, switchRole } = useSwitchRole();
+  if (!IS_DEMO_SHOP) return null;
+  return (
+    <button
+      onClick={switchRole}
+      disabled={busy}
+      title="Demo shop: switch role"
+      className={`shrink-0 inline-flex items-center gap-1.5 rounded-full pl-2 pr-2.5 h-7 text-[10px] font-bold tracking-wide bg-[var(--amber-brand)] text-[var(--maroon-deep)] hover:brightness-105 transition disabled:opacity-60 ${className}`}
+    >
+      <RefreshCw size={11} className={busy ? "animate-spin" : ""} />
+      <span>DEMO</span>
+      <span className="hidden sm:inline font-semibold opacity-80">· Switch role</span>
+    </button>
   );
 }

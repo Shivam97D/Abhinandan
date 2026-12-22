@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, Wifi, Phone, Loader2 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
+import { rt } from "@/lib/demoShop";
 
 function playSynthSound(type: string) {
   if (typeof window === "undefined") return;
@@ -131,7 +132,7 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel("tokens")
+      .channel(rt("tokens"))
       .on("broadcast", { event: "token_update" }, ({ payload }) => {
         if (payload.tokenId === tokenId) {
           setStatus((prev) => {

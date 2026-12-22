@@ -9,7 +9,8 @@ import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { usePrinter } from "@/hooks/usePrinter";
 import type { ReceiptData } from "@/lib/escpos";
 import { PRINT_BRIDGE_CHANNEL, type PrintJob } from "@/lib/printBridge";
-import { isDemo } from "@/lib/demo/config";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { DemoHeaderChip } from "@/lib/demo/runtime";
 import QRCode from "react-qr-code";
 
 function playSynthSound(type: string) {
@@ -261,7 +262,7 @@ export default function CounterPage() {
 
     const supabase = createClient();
     const channel = supabase
-      .channel("menu")
+      .channel(rt("menu"))
       .on("broadcast", { event: "menu_update" }, () => {
         loadMenu();
       })
@@ -313,7 +314,7 @@ export default function CounterPage() {
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel("tokens")
+      .channel(rt("tokens"))
       .on("broadcast", { event: "order_status" }, ({ payload }) => {
         // An order was auto-expired (unconfirmed) or restored on another device.
         const { tokenId, orderStatus } = payload as { tokenId: string; orderStatus: string };
@@ -562,7 +563,7 @@ export default function CounterPage() {
   <hr class="divider" />
   <div class="center footer">
     <div>Thank you for visiting!</div>
-    <div>${isDemo() ? "FSSAI: DEMO-LICENSE · GST: DEMO" : "FSSAI: 12424999000040 | GST: Pending"}</div>
+    <div>${IS_DEMO_SHOP ? "FSSAI: DEMO-LICENSE · GST: DEMO" : "FSSAI: 12424999000040 | GST: Pending"}</div>
     <div class="live-time">Printed: ${timeStr}</div>
   </div>
 </body>
@@ -734,6 +735,7 @@ export default function CounterPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <DemoHeaderChip />
           <button onClick={() => setShowNotifPanel(!showNotifPanel)}
             className="p-1.5 rounded-lg text-[var(--gold-pale)] opacity-70 hover:opacity-100 hover:bg-white/10 transition-colors relative"
             title="Notifications">
@@ -1002,6 +1004,11 @@ export default function CounterPage() {
               <div className="text-center py-10 text-[var(--muted-warm)]">
                 <p className="text-sm font-medium">Queue is empty</p>
                 <p className="text-xs mt-1">New orders appear here in real-time</p>
+                {IS_DEMO_SHOP && (
+                  <p className="text-xs mt-2 text-[var(--brown)]">
+                    Demo tip: bill an order here, or open the <a href="/order" target="_blank" rel="noopener noreferrer" className="underline font-semibold">customer menu</a> and order from your phone.
+                  </p>
+                )}
               </div>
             ) : (
               activeQueue.map(entry => {
@@ -1048,7 +1055,10 @@ export default function CounterPage() {
                             <div className="flex gap-2 items-center">
                               <div className="bg-white border-2 border-blue-500 rounded-lg p-1.5 shrink-0">
                                 <QRCode
-                                  value={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber} Nyahari`)}`}
+                                  value={IS_DEMO_SHOP
+                                    // Demo shop: never render a payable UPI QR.
+                                    ? `NYAHARI DEMO SHOP - sample QR for token #${entry.tokenNumber}. No real payment.`
+                                    : `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber} Nyahari`)}`}
                                   size={72}
                                   level="Q"
                                 />

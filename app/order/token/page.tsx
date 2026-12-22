@@ -7,6 +7,7 @@ import { Share2, Loader2, Flame, Sparkles, CheckCircle2, Check, Clock } from "lu
 import { Logo, TeaCupIcon } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import QRCode from "react-qr-code";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 
 
 // ─── Live clock hook ──────────────────────────────────────────────────────────
@@ -404,7 +405,7 @@ function TokenContent() {
     if (!tokenData?.id) return;
     const supabase = createClient();
     const channel = supabase
-      .channel("tokens")
+      .channel(rt("tokens"))
       .on("broadcast", { event: "token_update" }, ({ payload }) => {
         if (payload.tokenId === tokenData.id) {
           setStatus((prev) => {
@@ -444,8 +445,10 @@ function TokenContent() {
     dot: "bg-blue-400 animate-pulse",
     label: "Awaiting Confirmation",
     banner: "border-blue-300 bg-blue-50 text-blue-700",
-    heroTitle: "Complete UPI Payment",
-    heroDesc: "Please scan the QR code below or tap to pay with your mobile UPI app, then wait for confirmation.",
+    heroTitle: IS_DEMO_SHOP ? "Waiting for Payment" : "Complete UPI Payment",
+    heroDesc: IS_DEMO_SHOP
+      ? "Demo shop: no real money moves. The POS counter confirms this payment to send the order to the kitchen."
+      : "Please scan the QR code below or tap to pay with your mobile UPI app, then wait for confirmation.",
     heroBg: "bg-blue-50/50",
     heroIconEl: <div className="w-20 h-20 rounded-full bg-blue-100 grid place-items-center"><span className="text-4xl">📱</span></div>,
   } : baseCfg;
@@ -666,8 +669,30 @@ function TokenContent() {
       </div>
 
       <div className="px-4 py-5 flex flex-col items-center gap-5">
+        {/* Demo shop: explain the payment step instead of showing payable UPI links/QR */}
+        {IS_DEMO_SHOP && isUpiAwaiting && tokenData && (
+          <div className="w-full max-w-sm bg-white border-2 border-blue-500/30 rounded-2xl p-5 shadow-lg flex flex-col items-center gap-3 text-center">
+            <div className="flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-100 rounded-full text-blue-700 font-bold text-xs">
+              <Loader2 size={13} className="animate-spin" />
+              <span>Awaiting payment confirmation…</span>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold text-[var(--muted-warm)] uppercase tracking-wide">Amount Due</p>
+              <p className="font-display text-3xl font-black text-[var(--maroon-deep)]">₹{tokenData.order.total}</p>
+            </div>
+            <p className="text-xs text-[var(--ink)] leading-relaxed">
+              In the real shop the customer pays here with <b>GPay, PhonePe, Paytm</b> or the shop&apos;s UPI QR.
+              This is the <b>demo shop</b>, so no payment is taken.
+            </p>
+            <div className="w-full text-left text-[11px] leading-relaxed text-[#1E3A8A] bg-blue-50 border border-blue-100 rounded-xl p-3">
+              <b>Next step:</b> sign in as <b>POS Counter</b> (on another device or tab), find token <b>#{tokenNumber}</b> in the queue
+              and tap <b>UPI Received</b>. This screen updates by itself as the kitchen prepares your order.
+            </div>
+          </div>
+        )}
+
         {/* Customer UPI Payment Scannable Card */}
-        {isUpiAwaiting && tokenData && (
+        {!IS_DEMO_SHOP && isUpiAwaiting && tokenData && (
           <div className="w-full max-w-sm bg-white border-2 border-blue-500/30 rounded-2xl p-5 shadow-lg flex flex-col items-center gap-4 text-center">
             {/* Spinning loader payment confirming status */}
             <div className="flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-100 rounded-full text-blue-700 font-bold text-xs">

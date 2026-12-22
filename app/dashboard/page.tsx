@@ -14,6 +14,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { rt } from "@/lib/demoShop";
 
 const MAROON  = "#4A1414";
 
@@ -199,7 +200,7 @@ export default function Dashboard() {
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel("dashboard_tokens")
+      .channel(rt("tokens"))
       .on("broadcast", { event: "token_update" }, () => {
         loadData(period, false);
       })

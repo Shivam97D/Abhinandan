@@ -1,3 +1,5 @@
+// SUPERSEDED (2026-12-22): the demo is now a real shared shop (lib/demo/shop.ts on
+// its own deployment). Nothing imports this in-browser mock any more.
 // ─── In-memory demo dataset + store ──────────────────────────────────────────
 // A self-contained, mutable dataset that mirrors the real Prisma models closely
 // enough for every screen to render. Generated once per page load. Nothing here

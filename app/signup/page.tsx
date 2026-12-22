@@ -4,8 +4,32 @@ import { useState } from "react";
 import Link from "next/link";
 import { Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
 export default function SignupPage() {
+  if (IS_DEMO_SHOP) return <DemoSignupNotice />;
+  return <SignupForm />;
+}
+
+// The public demo has fixed, shared logins; self-signup is off there.
+function DemoSignupNotice() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[var(--gold-bg)] p-6">
+      <div className="w-full max-w-[380px] text-center">
+        <TeaCupIcon className="w-10 h-10 mx-auto text-[var(--amber-brand)]" />
+        <h1 className="mt-4 text-xl font-bold text-[var(--maroon-deep)]">Sign-up is off in the demo</h1>
+        <p className="mt-2 text-sm text-[var(--muted-warm)]">
+          The demo shop has ready-made accounts for the Owner, POS counter and Kitchen. Pick one on the login page.
+        </p>
+        <Link href="/login" className="btn-amber inline-flex mt-6 h-11 px-6 rounded-lg items-center justify-center text-sm">
+          Go to demo login →
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function SignupForm() {
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
 import { businessDate } from "@/lib/businessDay";
 import { createWithToken } from "@/lib/tokens";
+import { rt } from "@/lib/demoShop";
 
 export const dynamic = "force-dynamic";
 
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest) {
 
     // Broadcast new order with full item details so counter queue renders immediately
     await supabaseAdmin
-      .channel("tokens")
+      .channel(rt("tokens"))
       .send({
         type: "broadcast",
         event: "new_order",

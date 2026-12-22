@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
 export async function POST(req: NextRequest) {
+  // A public demo must not let anonymous visitors host files on our storage.
+  if (IS_DEMO_SHOP) {
+    return NextResponse.json({ error: "Photo upload is turned off in the demo shop — you can still add the item without a photo." }, { status: 403 });
+  }
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;

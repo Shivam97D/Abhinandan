@@ -5,6 +5,7 @@ import { UserPlus, Loader2, Trash2, X, Phone, Mail, Shield, ChevronDown } from "
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
 type StaffMember = {
   id: string;
@@ -89,10 +90,18 @@ export default function StaffPage() {
     finally { setSaving(false); }
   };
 
+  // Surface a refused change (e.g. the read-only demo shop) and resync the list.
+  const reportIfRefused = async (res: Response) => {
+    if (res.ok) return;
+    const d = await res.json().catch(() => ({}));
+    alert(d.error || "That change could not be saved.");
+    load();
+  };
+
   const deleteStaff = async (id: string) => {
     setStaff(prev => prev.filter(s => s.id !== id));
     setDeleteConfirm(null);
-    await fetch(`/api/staff?id=${id}`, { method: "DELETE" }).catch(() => load());
+    await fetch(`/api/staff?id=${id}`, { method: "DELETE" }).then(reportIfRefused).catch(() => load());
   };
 
   const updateRole = async (id: string, role: string) => {
@@ -102,7 +111,7 @@ export default function StaffPage() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, role }),
-    }).catch(() => load());
+    }).then(reportIfRefused).catch(() => load());
   };
 
   const assignPendingUser = async () => {
@@ -137,6 +146,9 @@ export default function StaffPage() {
           <div className="pl-10 lg:pl-0">
             <h1 className="text-xl font-bold text-[var(--maroon-deep)]">Staff & Users</h1>
             <p className="text-xs text-[var(--muted-warm)]">{staff.length} members · {pendingUsers.length} pending assignment</p>
+            {IS_DEMO_SHOP && (
+              <p className="text-[11px] text-[var(--brown)] mt-0.5">Demo shop: the staff list is view-only.</p>
+            )}
           </div>
           <button onClick={() => { setForm(BLANK); setFormError(""); setShowForm(true); }}
             className="btn-amber h-9 px-4 text-sm flex items-center gap-1.5 rounded-lg">

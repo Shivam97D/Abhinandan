@@ -1,6 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
+import { IS_DEMO_SHOP, TENANT, authRole, authTenant, loginEmail } from "@/lib/demoShop";
+
+// The demo shop's staff list is read-only: its three logins are shared by every
+// visitor, and creating/deleting Supabase accounts from a public page is not allowed.
+function demoLocked() {
+  return NextResponse.json(
+    { error: "Staff changes are turned off in the demo shop. Everything else works — try the menu, POS or kitchen." },
+    { status: 403 },
+  );
+}
+
+/** Only auth accounts belonging to this deployment's shop (live vs demo) may be touched. */
+async function isThisShopsAuthUser(supabaseId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin.auth.admin.getUserById(supabaseId);
+  return !!data?.user && authTenant(data.user) === TENANT;
+}
 
 export async function GET() {
   try {
@@ -12,7 +28,8 @@ export async function GET() {
       supabaseAdmin.auth.admin.listUsers({ perPage: 200 }),
     ]);
 
-    const authUsers = authData?.users ?? [];
+    // The Supabase project is shared with the demo shop: only list this shop's accounts.
+    const authUsers = (authData?.users ?? []).filter((a) => authTenant(a) === TENANT);
 
     // Augment DB users with their email from Supabase Auth
     const staff = users.map((u) => {
@@ -28,7 +45,7 @@ export async function GET() {
         supabaseId: a.id,
         email: a.email ?? null,
         name: (a.user_metadata?.name as string) ?? a.email?.split("@")[0] ?? "Unknown",
-        role: (a.user_metadata?.role as string) ?? null,
+        role: authRole(a) ?? null,
         createdAt: a.created_at,
       }));
 
@@ -40,6 +57,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (IS_DEMO_SHOP) return demoLocked();
   try {
     const body = await req.json();
     const { name, username, password, role, section, phone, supabaseId } = body as {
@@ -63,18 +81,23 @@ export async function POST(req: NextRequest) {
       if (!username || !password) {
         return NextResponse.json({ error: "username and password required for new accounts" }, { status: 400 });
       }
-      const email = `${username.toLowerCase().trim()}@abhinandan.in`;
+      const email = loginEmail(username);
       const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
         email,
         password,
         email_confirm: true,
+        app_metadata: { role, tenant: TENANT },
         user_metadata: { role, name },
       });
       if (authError) return NextResponse.json({ error: authError.message }, { status: 400 });
       resolvedSupabaseId = authData.user?.id ?? null;
     } else {
-      // Update the existing auth user's metadata
+      if (!(await isThisShopsAuthUser(supabaseId))) {
+        return NextResponse.json({ error: "Unknown account" }, { status: 404 });
+      }
+      // Grant the role: app_metadata is what access control reads.
       await supabaseAdmin.auth.admin.updateUserById(supabaseId, {
+        app_metadata: { role, tenant: TENANT },
         user_metadata: { role, name },
       }).catch(() => {});
     }
@@ -97,6 +120,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (IS_DEMO_SHOP) return demoLocked();
   try {
     const body = await req.json();
     const { id, role, section, phone, name } = body as {
@@ -122,6 +146,7 @@ export async function PATCH(req: NextRequest) {
     // Sync role to Supabase Auth metadata
     if (role && user.supabaseId) {
       await supabaseAdmin.auth.admin.updateUserById(user.supabaseId, {
+        app_metadata: { role, tenant: TENANT },
         user_metadata: { role, name: user.name },
       }).catch(() => {});
     }
@@ -134,6 +159,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (IS_DEMO_SHOP) return demoLocked();
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
@@ -142,7 +168,7 @@ export async function DELETE(req: NextRequest) {
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-    if (user.supabaseId) {
+    if (user.supabaseId && (await isThisShopsAuthUser(user.supabaseId))) {
       await supabaseAdmin.auth.admin.deleteUser(user.supabaseId).catch(() => {});
     }
 

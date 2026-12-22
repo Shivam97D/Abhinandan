@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { prisma } from '@/lib/prisma'
+import { IS_DEMO_SHOP } from '@/lib/demoShop'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
   // This endpoint can create accounts and RESET passwords, so it is gated behind
   // a server-only shared secret. Without ADMIN_SETUP_SECRET configured it is off.
   const secret = process.env.ADMIN_SETUP_SECRET
-  if (!secret || req.headers.get('x-setup-secret') !== secret) {
+  // Live-shop accounts only; the demo shop provisions its own logins (lib/demo/shop.ts).
+  if (IS_DEMO_SHOP || !secret || req.headers.get('x-setup-secret') !== secret) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
   try {
@@ -40,6 +42,7 @@ export async function POST(req: NextRequest) {
         // Update user password to match the requested one if it already exists
         const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(authId, {
           password: s.password,
+          app_metadata: { role: s.role, tenant: 'live' },
           user_metadata: { name: s.username, role: s.role },
         })
         if (updateError) {
@@ -52,6 +55,7 @@ export async function POST(req: NextRequest) {
           email: s.email,
           password: s.password,
           email_confirm: true,
+          app_metadata: { role: s.role, tenant: 'live' },
           user_metadata: { name: s.username, role: s.role },
         })
         if (error) {

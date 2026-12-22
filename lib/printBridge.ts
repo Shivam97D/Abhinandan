@@ -7,7 +7,8 @@
 // tracks presence so the POS can show whether anyone is listening, and prints
 // every job it receives.
 import type { ReceiptData } from "@/lib/escpos";
+import { rt } from "@/lib/demoShop";
 
-export const PRINT_BRIDGE_CHANNEL = "print-bridge";
+export const PRINT_BRIDGE_CHANNEL = rt("print-bridge");
 
 export type PrintJob = ReceiptData & { jobId: string };

@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/utils/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { IS_DEMO_SHOP, authRole, belongsToThisShop } from "@/lib/demoShop";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  // The demo's logins are shared by every visitor on purpose — no single-session lock there.
+  if (IS_DEMO_SHOP) return NextResponse.json({ success: true, sessionToken: null });
   try {
     // Prefer the Bearer access token the client just received from sign-in —
     // this avoids depending on the login cookie being propagated to the server
@@ -22,11 +25,11 @@ export async function POST(req: NextRequest) {
       authUser = (await supabase.auth.getUser()).data.user;
     }
 
-    if (!authUser) {
+    if (!authUser || !belongsToThisShop(authUser)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const role = authUser.user_metadata?.role || "owner";
+    const role = authRole(authUser) ?? "pending";
 
     // One active login at a time for the POS / server account only, so the same
     // POS credential can't run two shops at once. Owner & manager are supervisory

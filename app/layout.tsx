@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, Playfair_Display, Noto_Serif_Devanagari } from "next/font/google";
 import "./globals.css";
-import { DemoRuntime } from "@/lib/demo/runtime";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -43,7 +42,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className="h-full">
       <body className={`${jakarta.variable} ${playfair.variable} ${devanagari.variable} h-full antialiased`}>
         {children}
-        <DemoRuntime />
       </body>
     </html>
   );

@@ -10,6 +10,8 @@ import {
 import { Logo } from "./Logo";
 import { useLogout } from "@/hooks/useLogout";
 import { createClient } from "@/utils/supabase/client";
+import { authRole } from "@/lib/demoShop";
+import { DemoSidebarCard } from "@/lib/demo/runtime";
 
 const items = [
   { href: "/dashboard",        label: "Dashboard",       icon: LayoutDashboard, roles: ["owner"] },
@@ -86,7 +88,7 @@ export function Sidebar() {
       if (data.user) {
         setUserProfile({
           name: data.user.user_metadata?.name || "Owner",
-          role: data.user.user_metadata?.role || "owner"
+          role: authRole(data.user) || "owner"
         });
       }
     });
@@ -132,6 +134,7 @@ export function Sidebar() {
         <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
           <NavLinks pathname={pathname} onNavigate={() => setOpen(false)} role={currentRole} />
         </nav>
+        <DemoSidebarCard />
         <UserFooter name={currentName} role={currentRole} />
       </aside>
 
@@ -143,6 +146,7 @@ export function Sidebar() {
         <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
           <NavLinks pathname={pathname} role={currentRole} />
         </nav>
+        <DemoSidebarCard />
         <UserFooter name={currentName} role={currentRole} />
       </aside>
     </>

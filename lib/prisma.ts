@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { Pool } from 'pg'
+import { IS_DEMO_SHOP, DEMO_SCHEMA } from './demoShop'
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient }
 
@@ -13,7 +14,8 @@ function createClient() {
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
   })
-  const adapter = new PrismaPg(pool)
+  // The demo deployment reads/writes its own `demo` schema; the live shop keeps `public`.
+  const adapter = new PrismaPg(pool, IS_DEMO_SHOP ? { schema: DEMO_SCHEMA } : undefined)
   return new PrismaClient({ adapter, log: ['error'] })
 }
 

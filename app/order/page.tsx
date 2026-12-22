@@ -4,10 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import Image from "next/image";
+import Link from "next/link";
 import { Plus, Minus, ShoppingCart, X, Menu, Clock, Loader2 } from "lucide-react";
 import { Logo, TeaCupIcon } from "@/components/Logo";
 import { useCartStore, useOrderStore } from "@/lib/store";
 import { getOrCreateSessionId } from "@/lib/session";
+import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { DemoHeaderChip } from "@/lib/demo/runtime";
 
 type MenuItemAPI = {
   id: string;
@@ -70,7 +73,7 @@ export default function OrderPage() {
 
     const supabase = createClient();
     const channel = supabase
-      .channel("menu")
+      .channel(rt("menu"))
       .on("broadcast", { event: "menu_update" }, () => {
         loadMenu(true); // Load silently in the background
       })
@@ -308,6 +311,7 @@ export default function OrderPage() {
       <header className="sticky top-0 z-20 bg-[var(--gold-bg)]/95 backdrop-blur border-b border-[var(--border-warm)] px-4 py-3 flex items-center justify-between">
         <Logo size={24} />
         <div className="flex items-center gap-2">
+          <DemoHeaderChip />
           <button
             onClick={openHistory}
             className="p-2 rounded-lg text-[var(--muted-warm)] hover:text-[var(--brown)] hover:bg-[var(--hover-warm)] transition-colors"
@@ -449,6 +453,12 @@ export default function OrderPage() {
             <p className="col-span-2 text-center text-sm text-[var(--muted-warm)] py-10">No items in this category</p>
           )}
         </div>
+      )}
+
+      {IS_DEMO_SHOP && (
+        <p className="text-center text-[11px] text-[var(--muted-warm)] pb-24 -mt-2">
+          <Link href="/credits" className="underline hover:text-[var(--brown)]">Food photo credits</Link>
+        </p>
       )}
 
       {/* Floating cart */}

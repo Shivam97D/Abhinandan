@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { businessDate, businessDayStart, addDays, istHour, weekdayName } from "@/lib/businessDay";
+import { ensureDemoShop } from "@/lib/demo/shop";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,8 @@ export async function GET(req: NextRequest) {
       | "today"
       | "week"
       | "month";
+
+    await ensureDemoShop(); // no-op on the live shop
 
     const reset = (
       await prisma.shopSettings.findUnique({

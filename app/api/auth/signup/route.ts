@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { IS_DEMO_SHOP, TENANT, loginEmail } from "@/lib/demoShop";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +8,10 @@ export const dynamic = "force-dynamic";
 // and NO database User row, so it surfaces in the owner's Staff → Pending list
 // for role assignment. A pending account has no access until the owner assigns a role.
 export async function POST(req: NextRequest) {
+  // The public demo uses its fixed demo logins; nobody can create accounts there.
+  if (IS_DEMO_SHOP) {
+    return NextResponse.json({ error: "Sign-up is turned off in the demo shop. Use the demo accounts on the login page." }, { status: 403 });
+  }
   try {
     const { name, username, password } = await req.json();
 
@@ -21,11 +26,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 });
     }
 
-    const email = `${uname}@abhinandan.in`;
+    const email = loginEmail(uname);
     const { error } = await supabaseAdmin.auth.admin.createUser({
       email,
       password: String(password),
       email_confirm: true,
+      // Access role lives in app_metadata (not user-editable); "pending" = no access yet.
+      app_metadata: { role: "pending", tenant: TENANT },
       user_metadata: { name: String(name).trim(), role: "pending" },
     });
 

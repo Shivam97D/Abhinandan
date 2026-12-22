@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, UtensilsCrossed, ClipboardList } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import { authRole } from "@/lib/demoShop";
 
 const tabs = [
   { href: "/dashboard",   label: "Overview", icon: LayoutDashboard, roles: ["owner"] },
@@ -20,7 +21,7 @@ export function BottomNav() {
     const supabase = createClient();
     supabase.auth.getUser().then(({ data }) => {
       if (data.user) {
-        setRole(data.user.user_metadata?.role || "owner");
+        setRole(authRole(data.user) || "owner");
       }
     });
   }, []);

@@ -5,6 +5,7 @@ import { Save, AlertCircle, Loader2, CheckCircle2, Store, CreditCard, Clock, Bel
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Settings = {
@@ -167,6 +168,9 @@ export default function SettingsPage() {
           <div className="pl-10 lg:pl-0">
             <h1 className="text-xl font-bold text-[var(--maroon-deep)]">Settings</h1>
             <p className="text-xs text-[var(--muted-warm)]">Shop configuration &amp; billing info</p>
+            {IS_DEMO_SHOP && (
+              <p className="text-[11px] text-[var(--brown)] mt-0.5">Demo shop: shop details, UPI &amp; token reset are fixed. Toggles and shift times can be changed.</p>
+            )}
           </div>
           <button
             onClick={handleSave}
