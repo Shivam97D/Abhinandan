@@ -15,12 +15,15 @@ async function main() {
 
   console.log('Seeding deliverable menu items...')
   const snacksItems = [
-    { name: 'Vada Pav', price: 20, category: 'Snacks' },
-    { name: 'Poha', price: 25, category: 'Snacks' },
-    { name: 'Upma', price: 25, category: 'Snacks' },
-    { name: 'Shira', price: 30, category: 'Snacks' },
-    { name: 'Khichadi', price: 35, category: 'Snacks' },
-    { name: 'Udid Vada', price: 35, category: 'Snacks' },
+    // `image` is a bundled photo (public/photos/menu, credits at /credits). It is
+    // only used when the item is first CREATED — an owner-uploaded photo is never
+    // overwritten by a re-seed.
+    { name: 'Vada Pav', price: 20, category: 'Snacks', image: '/photos/menu/vada-pav.jpg' },
+    { name: 'Poha', price: 25, category: 'Snacks', image: '/photos/menu/kande-pohe.jpg' },
+    { name: 'Upma', price: 25, category: 'Snacks', image: '/photos/menu/upma.jpg' },
+    { name: 'Shira', price: 30, category: 'Snacks', image: '/photos/menu/sheera.jpg' },
+    { name: 'Khichadi', price: 35, category: 'Snacks', image: '/photos/menu/sabudana-khichdi.jpg' },
+    { name: 'Udid Vada', price: 35, category: 'Snacks', image: '/photos/menu/medu-vada.jpg' },
   ]
 
   for (const item of snacksItems) {
@@ -39,6 +42,7 @@ async function main() {
         price: item.price,
         category: item.category,
         available: true,
+        imageUrl: item.image,
       },
     })
   }
