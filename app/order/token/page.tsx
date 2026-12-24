@@ -138,7 +138,7 @@ const STATUS_CFG: Record<string, StatusCfg> = {
     label: "Being Prepared",
     banner: "border-red-300 bg-red-50 text-red-700",
     heroTitle: "Preparing Your Order!",
-    heroDesc: "Our kitchen is making your delicious snacks right now.",
+    heroDesc: "Our kitchen is preparing your order right now.",
     heroBg: "bg-red-50",
     heroIconEl: <div className="w-20 h-20 rounded-full bg-red-100 grid place-items-center"><Flame size={52} className="text-red-500 animate-pulse" /></div>,
   },

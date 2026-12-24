@@ -202,6 +202,10 @@
 | TB5 | Menu items: local-language name + description | Owner | ✅ Done | Shown on customer menu, POS tiles, owner menu |
 | TB6 | "Pay via UPI" only once the shop has its own UPI id | Customer | ✅ Done | Previously fell back to a placeholder id; now counter payment only until set |
 | TB7 | Live login page: one-tap demo role cards (open the demo already signed in via `?as=`) | Prospect | ✅ Done | Includes "Customer at Table 2" |
+| MS9 | Every menu item in every shop shows a photo | Everyone | ✅ Done | Shop's own upload, else a representative photo matched by name/category (`lib/menuImage.ts`, 39 meal photos in `public/photos/dishes/` + the 33 snack photos), else a generic meal photo. Owner menu marks them "Sample photo"; customer menu links the credits page (`/credits`) |
+| MS10 | Kitchen cards show a photo + big ×qty for every dish | Kitchen | ✅ Done | Plus the local-language name, so orders can be prepared without reading |
+| MS11 | POS header QR opens the signed-in shop's own menu (`/order?shop=<slug>`) and names the shop | POS | ✅ Done | Was the bare `/order` link (= Nyahari) for every shop |
+| MS12 | No shop sees another shop's name anywhere | Everyone | ✅ Done | Tab title, manifest, sidebar/nav, login brand (`?shop=` or last shop on the device), pending/404/error links, printer test slip, settings placeholders; a shop that never saved settings shows its own name, never the DB default; E2E sweeps every page of both shops |
 
 ## REPORTING & ANALYTICS
 

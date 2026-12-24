@@ -20,13 +20,15 @@ const devanagari = Noto_Serif_Devanagari({
 });
 
 export const metadata: Metadata = {
-  title: "न्याहारी — Snacks Centre",
-  description: "Nyahari Snacks Centre — Order, track, and manage.",
+  // Shop-neutral: one site serves several shops. Each page's <Logo> sets the
+  // tab title to the shop it is showing (components/Logo.tsx).
+  title: "Shop console",
+  description: "Order, track and manage — POS, kitchen and table ordering.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Nyahari",
+    title: "Console",
   },
   other: {
     "mobile-web-app-capable": "yes",

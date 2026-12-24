@@ -44,6 +44,14 @@ export function shopDisplayName(shop: ShopInfo | null | undefined): string {
   return shop?.localName || shop?.name || "";
 }
 
+/** Browser-tab title for a shop: "न्याहारी · Nyahari Snacks Centre" (just the name when there's no separate local name). */
+export function shopTabTitle(shop: ShopInfo | null | undefined): string {
+  const display = shopDisplayName(shop);
+  const name = shop?.name || "";
+  if (!display) return "";
+  return name && name !== display ? `${display} · ${name}` : display;
+}
+
 export function Logo({ variant = "dark", size = 32, withCup = true, href, shop }: LogoProps) {
   const color = variant === "light" ? "text-[var(--gold-pale)]" : "text-[var(--maroon-deep)]";
   const [ownShop, setOwnShop] = useState<ShopInfo | null>(null);
@@ -53,8 +61,16 @@ export function Logo({ variant = "dark", size = 32, withCup = true, href, shop }
     fetchMe().then((d) => { if (live) setOwnShop(d.shop ?? null); });
     return () => { live = false; };
   }, [shop]);
-  const label = shopDisplayName(shop !== undefined ? shop : ownShop);
+  const shown = shop !== undefined ? shop : ownShop;
+  const label = shopDisplayName(shown);
   const deva = HAS_DEVANAGARI.test(label);
+
+  // Keep the browser tab in step with the shop shown (the static metadata title
+  // is shop-neutral). Runs on the client only, and only when the title changes.
+  const tabTitle = shopTabTitle(shown);
+  useEffect(() => {
+    if (tabTitle && document.title !== tabTitle) document.title = tabTitle;
+  }, [tabTitle]);
   const inner = (
     <div className={`flex items-center gap-2 min-w-0 ${color}`}>
       {withCup && <TeaCupIcon style={{ width: size, height: size, flexShrink: 0 }} />}

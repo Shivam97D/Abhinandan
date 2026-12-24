@@ -1,21 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
-import { IS_DEMO_SHOP } from "@/lib/demoShop";
+import { DEFAULT_SHOP_SLUG, IS_DEMO_SHOP } from "@/lib/demoShop";
 import { publicShop } from "@/lib/shopContext";
 
 export const dynamic = "force-dynamic";
 
 const SETTINGS_ID = "default";
 
+// The database column defaults (prisma/schema.prisma) still carry the very first
+// shop's identity. A shop must never show them: a shop that hasn't saved its
+// settings shows its own registered name instead (and no borrowed city).
+const COLUMN_DEFAULTS = {
+  shopName: "Abhinandan Tea & Snacks Centre",
+  location: "Pune, Maharashtra",
+  upiMerchantName: "Abhinandan Tea & Snacks",
+};
+
 // GET — return singleton settings row (upsert default if missing)
 export const GET = withShop("public", async (_req, _ctx, shop) => {
   try {
-    const settings = await prisma.shopSettings.upsert({
+    const row = await prisma.shopSettings.upsert({
       where: { id: SETTINGS_ID },
       update: {},
-      create: { id: SETTINGS_ID },
+      // First read for a new shop: start from the shop's own identity.
+      create: { id: SETTINGS_ID, shopName: shop.name, location: "", upiMerchantName: shop.name },
     });
+    const settings = {
+      ...row,
+      shopName: row.shopName === COLUMN_DEFAULTS.shopName ? shop.name : row.shopName,
+      location: row.location === COLUMN_DEFAULTS.location && shop.slug !== DEFAULT_SHOP_SLUG ? "" : row.location,
+      upiMerchantName: row.upiMerchantName === COLUMN_DEFAULTS.upiMerchantName ? shop.name : row.upiMerchantName,
+    };
     return NextResponse.json({ settings, shop: publicShop(shop) });
   } catch (e) {
     console.error("[GET /api/settings]", e);

@@ -8,8 +8,14 @@ import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
 import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 import { useMe } from "@/lib/shopClient";
+import { menuItemImage } from "@/lib/menuImage";
 
-type OrderItem = { id: string; qty: number; price: number; menuItem: { name: string } };
+type OrderItem = {
+  id: string;
+  qty: number;
+  price: number;
+  menuItem: { name: string; localName?: string | null; category?: string | null; imageUrl?: string | null } | null;
+};
 type TokenEntry = {
   id: string;
   tokenNumber: number;
@@ -397,17 +403,40 @@ export default function ServingPage() {
                     <ElapsedTimer startTime={token.createdAt} />
                   </div>
 
-                  {/* Card Items — Large readable list for kitchen staff */}
+                  {/* Card Items — a photo + big quantity for every dish, so it can be
+                      prepared at a glance (also by staff who don't read the names). */}
                   <div className="p-3 sm:p-4 flex-1 space-y-2.5 sm:space-y-3">
-                    {token.order.items.map((item, idx) => (
-                      <div key={idx} className="flex justify-between items-start gap-4">
-                        <p className="text-sm sm:text-base font-bold text-[#1C0F0F] leading-tight">
-                          <span className="text-[var(--amber-brand)] text-base sm:text-lg mr-1 sm:mr-1.5 font-bold">{item.qty}</span>
-                          {" × "}
-                          {item.menuItem.name}
-                        </p>
-                      </div>
-                    ))}
+                    {token.order.items.map((item, idx) => {
+                      const name = item.menuItem?.name ?? "Item";
+                      return (
+                        <div key={idx} className="flex items-center gap-3">
+                          <div className="relative w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0 rounded-xl overflow-hidden bg-[var(--gold-pale)] border border-[var(--border-warm)]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={menuItemImage({ name, category: item.menuItem?.category, imageUrl: item.menuItem?.imageUrl }).src}
+                              alt={name}
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                            />
+                            <span className="absolute top-1 left-1 min-w-[26px] h-[26px] px-1 rounded-full bg-[var(--maroon-deep)] text-[var(--gold-pale)] text-sm font-black grid place-items-center shadow">
+                              ×{item.qty}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm sm:text-base font-bold text-[#1C0F0F] leading-tight">
+                              <span className="text-[var(--amber-brand)] text-base sm:text-lg mr-1 sm:mr-1.5 font-bold">{item.qty}</span>
+                              {" × "}
+                              {name}
+                            </p>
+                            {item.menuItem?.localName && (
+                              <p className="text-xs sm:text-sm text-[var(--brown)] leading-normal" style={{ fontFamily: "var(--font-deva, serif)" }}>
+                                {item.menuItem.localName}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                     {token.order.mobile && (
                       <div className="pt-2 sm:pt-2.5 border-t border-dashed border-[var(--border-warm)]">
                         <p className="text-[9px] sm:text-[10px] font-semibold text-[var(--muted-warm)]">📝 Note/Mobile:</p>

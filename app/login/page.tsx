@@ -11,15 +11,42 @@ import {
   DEMO_ACCOUNTS,
   DEMO_PASSWORD,
   DEMO_TABLE_ID,
+  DEFAULT_SHOP_SLUG,
   authRole,
+  authShop,
   belongsToThisShop,
+  isShopSlug,
   loginEmail,
   type DemoAccount,
 } from "@/lib/demoShop";
+import { shopQuery, useShopInfo } from "@/lib/shopClient";
 
 // Public URL of the shared demo shop (a separate deployment). Set on the live
 // deployment so its login page can send prospective customers there.
 const DEMO_SHOP_URL = (process.env.NEXT_PUBLIC_DEMO_URL || "").replace(/\/+$/, "");
+
+/** The shop last signed in on this device — brands the login page next time. */
+const LAST_SHOP_KEY = "nyh_last_shop";
+
+const HAS_DEVANAGARI = /[\u0900-\u097F]/;
+
+/** The original shop's brand copy (also the demo deployment's, which is a copy of it). */
+const NYAHARI_BRAND = {
+  name: "न्याहारी",
+  sub: "Snacks Centre",
+  pills: [
+    { v: "Full", l: "Nasta Centre" },
+    { v: "Fresh", l: "Daily Snacks" },
+    { v: "Best", l: "Local Quality" },
+  ],
+};
+
+/** Neutral pills for every other shop (a hotel, a café, a snacks counter …). */
+const SHOP_PILLS = [
+  { v: "Table QR", l: "Ordering" },
+  { v: "Live", l: "Kitchen" },
+  { v: "Fast", l: "Billing" },
+];
 
 const DEMO_ICONS: Record<DemoAccount["role"], typeof LayoutDashboard> = {
   owner: LayoutDashboard,
@@ -129,6 +156,28 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const reason = searchParams.get("reason");
 
+  // Which shop this login page wears: ?shop=<slug>, else the shop last signed in
+  // on this device, else the original shop. Read after mount (localStorage), so
+  // nothing shop-specific renders until it is known. The demo is always Nyahari's copy.
+  const shopParam = searchParams.get("shop");
+  const [brandSlug, setBrandSlug] = useState<string | null>(IS_DEMO_SHOP ? DEFAULT_SHOP_SLUG : null);
+  useEffect(() => {
+    if (IS_DEMO_SHOP) return;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(LAST_SHOP_KEY); } catch { /* storage blocked */ }
+    setBrandSlug(isShopSlug(shopParam) ? shopParam : isShopSlug(saved) ? saved : DEFAULT_SHOP_SLUG);
+  }, [shopParam]);
+  const isNyahari = brandSlug === DEFAULT_SHOP_SLUG;
+  const fetchedInfo = useShopInfo(brandSlug && !isNyahari ? brandSlug : null);
+  const brandInfo = fetchedInfo && fetchedInfo.slug === brandSlug ? fetchedInfo : null;
+  const brandName = isNyahari ? NYAHARI_BRAND.name : brandInfo ? brandInfo.localName || brandInfo.name : "";
+  const brandSub = isNyahari
+    ? NYAHARI_BRAND.sub
+    : brandInfo ? brandInfo.tagline || (brandInfo.localName ? brandInfo.name : "") : "";
+  const brandPills = isNyahari ? NYAHARI_BRAND.pills : SHOP_PILLS;
+  // Customer / signup links carry the shop, so they open that shop's menu / signup.
+  const brandQuery = !IS_DEMO_SHOP && brandSlug ? shopQuery(brandSlug) : "";
+
   // Demo shop: make sure the shared shop is restored and its history is current
   // before the visitor picks a role (cheap, throttled server-side).
   useEffect(() => {
@@ -178,6 +227,11 @@ function LoginForm() {
     }
 
     const role = authRole(data.user) || "pending";
+
+    // Remember this device's shop, so the next visit to /login wears its brand.
+    if (!IS_DEMO_SHOP) {
+      try { localStorage.setItem(LAST_SHOP_KEY, authShop(data.user)); } catch { /* storage blocked */ }
+    }
 
     // Register a single-session token for the POS / server account only — one
     // active POS login at a time. Owner & manager are multi-device.
@@ -247,14 +301,18 @@ function LoginForm() {
         <div className="relative z-10 flex flex-col h-full">
           <div className="flex items-center gap-3">
             <TeaCupIcon className="w-10 h-10 text-[var(--amber-brand)]" />
-            <div>
+            <div className="min-w-0">
               <span
                 className="font-bold text-2xl text-[var(--gold-pale)] leading-none block"
-                style={{ fontFamily: "var(--font-deva, 'Noto Serif Devanagari', serif)" }}
+                style={{
+                  fontFamily: !brandName || HAS_DEVANAGARI.test(brandName)
+                    ? "var(--font-deva, 'Noto Serif Devanagari', serif)"
+                    : undefined,
+                }}
               >
-                न्याहारी
+                {brandName || "\u00A0"}
               </span>
-              <span className="text-xs text-[var(--gold-pale)]/50 tracking-wider uppercase">Snacks Centre</span>
+              <span className="text-xs text-[var(--gold-pale)]/50 tracking-wider uppercase">{brandSub || "\u00A0"}</span>
             </div>
             {IS_DEMO_SHOP && (
               <span className="ml-1 self-start rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wider bg-[var(--amber-brand)] text-[var(--maroon-deep)]">
@@ -269,16 +327,18 @@ function LoginForm() {
             </h2>
             <div className="h-0.5 w-12 bg-[var(--amber-brand)] my-6" />
             <p className="text-sm text-[var(--gold-pale)]/60 max-w-xs leading-relaxed">
-              Serving Maharashtra&apos;s finest snacks.<br />Fresh, delicious, always on time.
+              {isNyahari ? (
+                <>Serving Maharashtra&apos;s finest snacks.<br />Fresh, delicious, always on time.</>
+              ) : brandInfo ? (
+                <>Welcome to {brandInfo.name}.<br />Freshly made, served right on time.</>
+              ) : (
+                <>{"\u00A0"}<br />{"\u00A0"}</>
+              )}
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mt-8">
-            {[
-              { v: "Full", l: "Nasta Centre" },
-              { v: "Fresh", l: "Daily Snacks" },
-              { v: "Best", l: "Local Quality" },
-            ].map((s) => (
+          <div className={`grid grid-cols-3 gap-3 mt-8 ${brandSlug ? "" : "invisible"}`}>
+            {brandPills.map((s) => (
               <div key={s.l} className="rounded-xl p-3 text-center" style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(245,215,158,0.12)" }}>
                 <div className="font-bold text-base text-[var(--gold-pale)] leading-none">{s.v}</div>
                 <div className="text-[10px] text-[var(--gold-pale)]/40 mt-1">{s.l}</div>
@@ -314,7 +374,7 @@ function LoginForm() {
               <input
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={IS_DEMO_SHOP ? "owner, counter or kitchen" : "e.g. suresh, ramesh, sunita"}
+                placeholder={IS_DEMO_SHOP ? "owner, counter or kitchen" : "your username"}
                 autoComplete="username"
                 className="w-full h-12 px-4 bg-white border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:border-[var(--brown)] focus:ring-2 focus:ring-[var(--amber-brand)]/20 outline-none transition"
               />
@@ -386,14 +446,14 @@ function LoginForm() {
           ) : (
             <>
               <Link
-                href="/signup"
+                href={`/signup${brandQuery}`}
                 className="block mt-4 text-center text-sm font-semibold text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
               >
                 New staff? Create an account →
               </Link>
 
               <Link
-                href="/order"
+                href={`/order${brandQuery}`}
                 className="block mt-3 text-center text-sm text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors"
               >
                 Customer? Tap here to order ↗

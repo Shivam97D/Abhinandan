@@ -1,9 +1,26 @@
 'use client';
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TeaCupIcon } from "@/components/Logo";
 import { AlertCircle, RefreshCw } from "lucide-react";
+import { IS_DEMO_SHOP, isShopSlug } from "@/lib/demoShop";
+import { shopQuery } from "@/lib/shopClient";
+
+/** The customer menu of the shop this visitor was on (?shop= in the URL, else
+ *  the shop last signed in on this device); plain /order when unknown. */
+function useShopMenuHref(): string {
+  const [href, setHref] = useState("/order");
+  useEffect(() => {
+    if (IS_DEMO_SHOP) return;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem("nyh_last_shop"); } catch { /* storage blocked */ }
+    const fromUrl = new URLSearchParams(window.location.search).get("shop");
+    const slug = isShopSlug(fromUrl) ? fromUrl : isShopSlug(saved) ? saved : null;
+    if (slug) setHref(`/order${shopQuery(slug)}`);
+  }, []);
+  return href;
+}
 
 export default function GlobalError({
   error,
@@ -12,6 +29,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const menuHref = useShopMenuHref();
   useEffect(() => {
     // Log to console (wire to Sentry / Supabase logs here later)
     console.error("[GlobalError]", error);
@@ -57,7 +75,7 @@ export default function GlobalError({
           Back to Dashboard
         </Link>
         <Link
-          href="/order"
+          href={menuHref}
           className="h-11 px-6 rounded-xl text-sm font-semibold border border-[var(--border-warm)] text-[var(--muted-warm)] flex items-center justify-center hover:bg-[var(--hover-warm)] transition-colors"
         >
           Customer Menu

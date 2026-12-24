@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from "react";
-import { useCustomerShop, useShopInfo } from "@/lib/shopClient";
+import { shopQuery, useCustomerShop, useShopInfo } from "@/lib/shopClient";
 import Link from "next/link";
 import { Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
@@ -83,7 +83,7 @@ function SignupForm() {
               Your request has been sent. The owner will review and assign your role.
               You&apos;ll be able to sign in once approved.
             </p>
-            <Link href="/login" className="btn-amber inline-flex h-11 px-6 mt-6 items-center justify-center rounded-lg text-sm">
+            <Link href={`/login${shopQuery(shop)}`} className="btn-amber inline-flex h-11 px-6 mt-6 items-center justify-center rounded-lg text-sm">
               Go to Sign In
             </Link>
           </div>
@@ -126,7 +126,7 @@ function SignupForm() {
               {loading ? "Creating…" : "Create Account →"}
             </button>
 
-            <Link href="/login" className="block mt-4 text-center text-sm text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors">
+            <Link href={`/login${shopQuery(shop)}`} className="block mt-4 text-center text-sm text-[var(--brown)] hover:text-[var(--maroon-deep)] transition-colors">
               Already have an account? Sign in
             </Link>
           </form>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { menuItemImage } from "@/lib/menuImage";
 import { Plus, Search, Pencil, Trash2, Loader2, X, ImageIcon } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
@@ -27,7 +28,6 @@ type MenuItem = {
 const LOCAL_NAME_MAX = 80;
 const DESCRIPTION_MAX = 200;
 
-const SECTION_EMOJI: Record<string, string> = { snacks: "🍟" };
 
 type FormState = {
   id?: string;
@@ -43,7 +43,7 @@ type FormState = {
 };
 
 const BLANK: FormState = {
-  name: "", price: "", category: "Snacks", section: "snacks",
+  name: "", price: "", category: "", section: "snacks",
   imageUrl: "", imageFile: null, available: true,
   localName: "", description: "",
 };
@@ -104,14 +104,13 @@ export default function MenuPage() {
   });
 
   // Dynamically compute existing categories from the snack items
-  const categories = Array.from(
-    new Set(["Snacks", ...items.filter(i => i.section === "snacks").map(i => i.category)])
-  ).filter(Boolean);
+  const shopCategories = Array.from(new Set(items.map(i => i.category))).filter(Boolean);
+  const categories = shopCategories.length ? shopCategories : ["Main Course"];
 
   const openAdd = () => {
     setShowCustomCat(false);
     setCustomCat("");
-    setForm(BLANK);
+    setForm({ ...BLANK, category: categories[0] });
     setShowForm(true);
   };
 
@@ -275,14 +274,12 @@ export default function MenuPage() {
 
                   {/* Image */}
                   <div className="relative aspect-square bg-[var(--gold-pale)]">
-                    {item.imageUrl ? (
-                      <Image src={item.imageUrl} alt={item.name} fill className="object-cover" sizes="200px"
-                        onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-3xl">
-                        {SECTION_EMOJI[item.section] ?? "🍽️"}
-                      </div>
+                    {/* The shop's own photo, or a representative one until they upload theirs. */}
+                    <Image src={menuItemImage(item).src} alt={item.name} fill className="object-cover" sizes="200px" />
+                    {menuItemImage(item).placeholder && (
+                      <span className="absolute bottom-2 left-2 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-black/55 text-white">
+                        Sample photo · tap Edit to add yours
+                      </span>
                     )}
 
                     {/* Availability badge */}
@@ -396,6 +393,15 @@ export default function MenuPage() {
                   className="w-full h-36 rounded-xl border-2 border-dashed border-[var(--border-warm)] bg-[var(--gold-pale)]/40 flex flex-col items-center justify-center gap-2 overflow-hidden hover:bg-[var(--gold-pale)]/60 transition-colors">
                   {form.imageUrl ? (
                     <img src={form.imageUrl} alt="preview" className="w-full h-full object-cover rounded-xl" />
+                  ) : form.name.trim() ? (
+                    /* No photo yet: show the sample photo customers will see until one is uploaded. */
+                    <span className="relative w-full h-full block">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={menuItemImage({ name: form.name, category: form.category }).src} alt="sample" className="w-full h-full object-cover rounded-xl opacity-80" />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/55 text-white text-[11px] font-semibold py-1.5 flex items-center justify-center gap-1.5">
+                        <ImageIcon size={13} /> Sample photo · tap to upload your own
+                      </span>
+                    </span>
                   ) : (
                     <>
                       <ImageIcon size={28} className="text-[var(--muted-warm)]" />

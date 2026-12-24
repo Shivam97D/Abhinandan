@@ -30,7 +30,7 @@ type PendingUser = {
 
 const ROLE_DISPLAY: Record<string, string> = {
   owner: "Owner", section_manager: "Section Manager",
-  snacks_staff: "Snacks Staff",
+  snacks_staff: "POS Staff",
 };
 const ROLE_BADGE: Record<string, string> = {
   owner: "bg-[var(--maroon-deep)]/10 text-[var(--maroon-deep)]",
@@ -168,7 +168,7 @@ export default function StaffPage() {
             {[
               { label: "Total Staff",    val: staff.length },
               { label: "Managers",       val: managers.length },
-              { label: "Snacks Staff",   val: snacksStaff.length },
+              { label: "POS Staff",      val: snacksStaff.length },
               { label: "Pending",        val: pendingUsers.length },
             ].map((s) => (
               <div key={s.label} className="card-warm p-4 text-center">
@@ -404,7 +404,7 @@ export default function StaffPage() {
                     <select value={assignSection} onChange={e => setAssignSection(e.target.value)}
                       className="w-full h-11 px-3 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:outline-none">
                       <option value="">— None —</option>
-                      <option value="snacks">Snacks</option>
+                      <option value="snacks">Kitchen</option>
                     </select>
                   </div>
                 </div>
@@ -462,7 +462,7 @@ export default function StaffPage() {
                     <input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value.toLowerCase().replace(/\s/g, "") }))}
                       placeholder="ramesh"
                       className="w-full h-11 px-4 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:outline-none" />
-                    <p className="text-[10px] text-[var(--muted-warm)] mt-0.5">{form.username ? `${form.username}@abhinandan.in` : "username@abhinandan.in"}</p>
+                    <p className="text-[10px] text-[var(--muted-warm)] mt-0.5">{form.username ? `Signs in as “${form.username}”` : "Used to sign in"}</p>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[var(--ink)] mb-1.5 uppercase tracking-wide">Password *</label>
@@ -484,7 +484,7 @@ export default function StaffPage() {
                     <select value={form.section} onChange={e => setForm(f => ({ ...f, section: e.target.value }))}
                       className="w-full h-11 px-3 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:outline-none">
                       <option value="">— None —</option>
-                      <option value="snacks">Snacks</option>
+                      <option value="snacks">Kitchen</option>
                     </select>
                   </div>
                 </div>

@@ -17,7 +17,7 @@ import { useMe, type MeResponse, type ShopInfo } from "@/lib/shopClient";
 
 const items = [
   { href: "/dashboard",        label: "Dashboard",       icon: LayoutDashboard, roles: ["owner"] },
-  { href: "/counter",          label: "Snacks POS",      icon: UtensilsCrossed, roles: ["owner", "snacks_staff"] },
+  { href: "/counter",          label: "POS",             icon: UtensilsCrossed, roles: ["owner", "snacks_staff"] },
   { href: "/serving",          label: "Serving Console",  icon: ChefHat,         roles: ["owner", "section_manager"] },
   { href: "/orders",           label: "Orders",          icon: ClipboardList,   roles: ["owner"] },
   { href: "/menu",             label: "Menu",            icon: BookOpen,        roles: ["owner"] },
@@ -60,10 +60,10 @@ function UserFooter({ name, role }: { name: string; role: string }) {
   return (
     <div className="p-4 border-t border-white/10 flex items-center gap-3 shrink-0">
       <div className="w-8 h-8 rounded-full bg-[var(--amber-brand)] text-[var(--maroon-deep)] grid place-items-center font-bold text-sm shrink-0 uppercase">
-        {name ? name[0] : "A"}
+        {name ? name[0] : "S"}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold truncate text-[var(--gold-pale)] capitalize">{name || "Nyahari"}</p>
+        <p className="text-sm font-semibold truncate text-[var(--gold-pale)] capitalize">{name || "Staff"}</p>
         <p className="text-[11px] text-[var(--gold-pale)]/40">{displayRole}</p>
       </div>
       <button

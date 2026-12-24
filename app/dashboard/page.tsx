@@ -413,7 +413,7 @@ export default function Dashboard() {
           {data.pendingTokenCount > 0 && (
             <div className="flex items-center gap-2 bg-[var(--gold-pale)]/50 border border-[var(--amber-brand)]/30 rounded-xl px-4 py-3">
               <AlertTriangle size={16} className="text-[var(--pending-brand)] shrink-0" />
-              <p className="text-sm text-[var(--ink)] flex-1">{data.pendingTokenCount} token{data.pendingTokenCount !== 1 ? "s" : ""} pending at snacks counter</p>
+              <p className="text-sm text-[var(--ink)] flex-1">{data.pendingTokenCount} token{data.pendingTokenCount !== 1 ? "s" : ""} pending at the counter</p>
               <Link href="/counter" className="text-xs text-[var(--brown)] font-semibold hover:text-[var(--maroon-deep)] underline">View →</Link>
             </div>
           )}
@@ -456,7 +456,7 @@ export default function Dashboard() {
             <KpiCard accent="#C0392B" icon={<Ticket className="text-[var(--brown)]" size={18} />}
               label="Pending Tokens"
               value={<span className="flex items-center gap-2">{data.pendingTokenCount > 0 && <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />}{data.pendingTokenCount} tokens</span>}
-              sub={<span className="text-xs text-[var(--muted-warm)]">Snacks counter</span>} />
+              sub={<span className="text-xs text-[var(--muted-warm)]">Counter</span>} />
           </div>
 
           {/* Revenue chart */}
@@ -610,14 +610,14 @@ export default function Dashboard() {
             <div className="bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-xl p-4 border-l-4" style={{ borderLeftColor: AMBER }}>
               <div className="flex items-center gap-2 mb-1">
                 <UtensilsCrossed size={18} className="text-[var(--amber-brand)]" />
-                <h3 className="font-bold text-[var(--maroon-deep)]">Snacks Counter</h3>
+                <h3 className="font-bold text-[var(--maroon-deep)]">Counter</h3>
               </div>
               <p className="text-sm text-[var(--muted-warm)]">
                 {period}: ₹{data.snacksRevenue.toLocaleString("en-IN")} · {data.orderCount} orders
               </p>
               <p className="text-xs text-[var(--muted-warm)] mt-0.5">Avg ₹{data.avgOrder} per order</p>
               <Link href="/counter" className="mt-3 inline-block text-xs text-[var(--amber-brand)] font-semibold hover:underline">
-                View Snacks Dashboard →
+                Open POS →
               </Link>
             </div>
           </div>

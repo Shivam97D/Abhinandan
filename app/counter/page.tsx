@@ -10,7 +10,8 @@ import { usePrinter } from "@/hooks/usePrinter";
 import type { ReceiptData } from "@/lib/escpos";
 import { printBridgeChannel, type PrintJob } from "@/lib/printBridge";
 import { IS_DEMO_SHOP, DEFAULT_SHOP_SLUG, rt } from "@/lib/demoShop";
-import { useStaffShop, type ShopInfo } from "@/lib/shopClient";
+import { customerMenuUrl, useStaffShop, type ShopInfo } from "@/lib/shopClient";
+import { menuItemImage } from "@/lib/menuImage";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
 import QRCode from "react-qr-code";
 
@@ -221,6 +222,12 @@ export default function CounterPage() {
 
   // The signed-in staff member's shop (null until /api/users/me loads).
   const shop = useStaffShop();
+  // This shop's own customer menu (the header QR). Never the bare /order link,
+  // which belongs to the original shop.
+  const [shopMenuUrl, setShopMenuUrl] = useState("");
+  useEffect(() => {
+    if (shop) setShopMenuUrl(customerMenuUrl(window.location.origin, shop.slug));
+  }, [shop]);
   const shopSlug = shop?.slug ?? null;
   const shopRef = useRef<ShopInfo | null>(null);
   shopRef.current = shop;
@@ -849,7 +856,7 @@ export default function CounterPage() {
           <Logo variant="light" size={24} href="/dashboard" />
           <div className="hidden sm:block h-5 w-px bg-white/15" />
           <div className="hidden sm:block">
-            <p className="text-[11px] font-semibold text-[var(--gold-pale)] leading-none">Snacks Counter</p>
+            <p className="text-[11px] font-semibold text-[var(--gold-pale)] leading-none">POS Counter</p>
             <p className="text-[10px] text-[var(--gold-pale)] opacity-60 mt-0.5">Evening Shift</p>
           </div>
         </div>
@@ -978,13 +985,9 @@ export default function CounterPage() {
                 >
                   {/* Proportional aspect-ratio based image area */}
                   <div className="relative w-full aspect-[16/10] bg-[var(--gold-pale)]">
-                    {item.imageUrl ? (
-                      <Image src={item.imageUrl} alt={item.name} fill className="object-cover"
-                        sizes="(min-width: 1024px) 33vw, 50vw" priority={idx < 6}
-                        onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-3xl">🍽️</div>
-                    )}
+                    {/* Every item has a photo: the shop's own, or a representative one. */}
+                    <Image src={menuItemImage(item).src} alt={item.name} fill className="object-cover"
+                      sizes="(min-width: 1024px) 33vw, 50vw" priority={idx < 6} />
                     {qty > 0 && (
                       <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
                         <button onClick={e => { e.stopPropagation(); reduceOne(item.id); }}
@@ -1169,7 +1172,7 @@ export default function CounterPage() {
                 <p className="text-xs mt-1">New orders appear here in real-time</p>
                 {IS_DEMO_SHOP && (
                   <p className="text-xs mt-2 text-[var(--brown)]">
-                    Demo tip: bill an order here, or open the <a href="/order" target="_blank" rel="noopener noreferrer" className="underline font-semibold">customer menu</a> and order from your phone.
+                    Demo tip: bill an order here, or open the <a href={shopMenuUrl || "/order"} target="_blank" rel="noopener noreferrer" className="underline font-semibold">customer menu</a> and order from your phone.
                   </p>
                 )}
               </div>
@@ -1524,13 +1527,20 @@ export default function CounterPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setShowQR(false)}>
           <div className="bg-white rounded-2xl p-6 flex flex-col items-center gap-4 shadow-2xl mx-4" onClick={e => e.stopPropagation()}>
             <h3 className="font-bold text-lg text-[var(--maroon-deep)]">Customer Order QR</h3>
-            <p className="text-xs text-gray-500 text-center">Customers scan this to place their own order</p>
-            <div className="p-3 bg-white border-2 border-[var(--maroon-deep)] rounded-xl">
-              <QRCode value={typeof window !== "undefined" ? `${window.location.origin}/order` : "/order"} size={180} />
-            </div>
-            <p className="text-xs text-gray-400">
-              {typeof window !== "undefined" ? `${window.location.origin}/order` : "/order"}
-            </p>
+            {shop && (
+              <p className="-mt-2 text-sm font-semibold text-[var(--brown)]">{shop.localName || shop.name}</p>
+            )}
+            <p className="text-xs text-gray-500 text-center">{shop ? `Customers scan this to open ${shop.name}'s menu and order` : "Customers scan this to order"}</p>
+            {shopMenuUrl ? (
+              <>
+                <div className="p-3 bg-white border-2 border-[var(--maroon-deep)] rounded-xl">
+                  <QRCode value={shopMenuUrl} size={180} />
+                </div>
+                <p className="text-xs text-gray-400 break-all text-center max-w-[260px]">{shopMenuUrl}</p>
+              </>
+            ) : (
+              <div className="w-[206px] h-[206px] grid place-items-center"><Loader2 size={22} className="animate-spin text-[var(--muted-warm)]" /></div>
+            )}
             <button onClick={() => setShowQR(false)}
               className="px-8 py-2.5 rounded-xl font-bold text-sm text-[var(--maroon-deep)]"
               style={{ background: "linear-gradient(135deg, var(--amber-brand) 0%, #C4821A 100%)" }}>

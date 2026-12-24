@@ -1,7 +1,7 @@
 {
-  "name": "अभिनंदन Tea & Snacks",
-  "short_name": "Abhinandan",
-  "description": "Abhinandan Tea & Snacks Centre — Order, track, and manage",
+  "name": "Shop Console",
+  "short_name": "Console",
+  "description": "Order, track and manage — POS, kitchen and table ordering.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FDF6EC",
@@ -23,14 +23,14 @@
   ],
   "shortcuts": [
     {
-      "name": "Counter",
+      "name": "POS",
       "url": "/counter",
-      "description": "Open snacks counter POS"
+      "description": "Open the POS counter"
     },
     {
-      "name": "Tea Entry",
-      "url": "/tea-entry",
-      "description": "Log tea entries"
+      "name": "Serving",
+      "url": "/serving",
+      "description": "Open the serving console"
     },
     {
       "name": "Order",

@@ -9,7 +9,7 @@ import { authRole } from "@/lib/demoShop";
 
 const tabs = [
   { href: "/dashboard",   label: "Overview", icon: LayoutDashboard, roles: ["owner"] },
-  { href: "/counter",     label: "Snacks",   icon: UtensilsCrossed, roles: ["owner", "snacks_staff"] },
+  { href: "/counter",     label: "POS",      icon: UtensilsCrossed, roles: ["owner", "snacks_staff"] },
   { href: "/orders",      label: "Orders",   icon: ClipboardList,   roles: ["owner"] },
 ];
 

@@ -28,16 +28,17 @@ type Settings = {
   manualUpiConfirm: boolean;
 };
 
+// Blank until this shop's own settings load (never another shop's identity).
 const DEFAULTS: Settings = {
-  shopName: "Nyahari Snacks Centre",
-  location: "Pune, Maharashtra",
+  shopName: "",
+  location: "",
   phone: "",
   email: "",
   gstNumber: "",
   fssaiNumber: "",
   website: "",
   upiId: "",
-  upiMerchantName: "Nyahari Snacks",
+  upiMerchantName: "",
   morningStart: "07:00",
   morningEnd: "14:00",
   eveningStart: "14:00",
@@ -218,12 +219,12 @@ export default function SettingsPage() {
               <Field label="Shop Name">
                 <input className={INPUT} value={s.shopName}
                   onChange={(e) => set("shopName", e.target.value)}
-                  placeholder="Nyahari Tea & Snacks Centre" />
+                  placeholder="Your shop name" />
               </Field>
               <Field label="Location / Address">
                 <input className={INPUT} value={s.location}
                   onChange={(e) => set("location", e.target.value)}
-                  placeholder="Pune, Maharashtra" />
+                  placeholder="City, State" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Phone">
@@ -240,7 +241,7 @@ export default function SettingsPage() {
               <Field label="Website">
                 <input className={INPUT} value={s.website}
                   onChange={(e) => set("website", e.target.value)}
-                  placeholder="https://nyahari.in" />
+                  placeholder="https://yourshop.in" />
               </Field>
             </Section>
 
@@ -275,7 +276,7 @@ export default function SettingsPage() {
                 note="Shown inside Google Pay / PhonePe when customer scans">
                 <input className={INPUT} value={s.upiMerchantName}
                   onChange={(e) => set("upiMerchantName", e.target.value)}
-                  placeholder="Nyahari Snacks" />
+                  placeholder="Your shop name" />
               </Field>
 
               {/* Manual UPI confirm toggle */}

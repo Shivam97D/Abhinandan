@@ -12,6 +12,7 @@ import { getOrCreateSessionId } from "@/lib/session";
 import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
 import { shopQuery, useCustomerShop, useShopInfo } from "@/lib/shopClient";
+import { menuItemImage } from "@/lib/menuImage";
 
 type MenuItemAPI = {
   id: string;
@@ -52,6 +53,12 @@ export default function OrderPage() {
   // page is in the browser; nothing is fetched before `ready`.
   const { shop, table, ready } = useCustomerShop();
   const shopInfo = useShopInfo(ready ? shop : null);
+  // Remember this device's shop (error pages / login page link back to it).
+  useEffect(() => {
+    if (ready && shopInfo && !IS_DEMO_SHOP) {
+      try { localStorage.setItem("nyh_last_shop", shopInfo.slug); } catch {}
+    }
+  }, [ready, shopInfo]);
   const [tableCheck, setTableCheck] = useState<TableCheck>({ state: "none" });
   const [mounted, setMounted] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItemAPI[]>([]);
@@ -155,6 +162,8 @@ export default function OrderPage() {
     [cat, menuItems]
   );
 
+  // Items without the shop's own photo show a representative one (credited on /credits).
+  const usesPlaceholderPhotos = useMemo(() => menuItems.some((m) => menuItemImage(m).placeholder), [menuItems]);
   const popular = useMemo(() => menuItems.filter((m) => m.available).slice(0, 4), [menuItems]);
 
   const cartItems = getItems(menuItems).filter((i) => typeof i.name === "string");
@@ -423,8 +432,11 @@ export default function OrderPage() {
                 <div
                   key={item.id}
                   className="shrink-0 bg-white border border-[var(--border-warm)] rounded-xl px-3 py-2.5 flex items-center gap-3"
-                  style={{ minWidth: 155 }}
+                  style={{ minWidth: 175 }}
                 >
+                  <div className="relative w-10 h-10 shrink-0 rounded-lg overflow-hidden bg-[var(--gold-pale)]">
+                    <Image src={menuItemImage(item).src} alt="" fill className="object-cover" sizes="40px" />
+                  </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-[var(--maroon-deep)] text-sm leading-none truncate">{item.name}</p>
                     <p className="text-[var(--amber-brand)] font-bold text-sm mt-0.5">₹{item.price}</p>
@@ -492,20 +504,15 @@ export default function OrderPage() {
               >
                 {/* Image area */}
                 <div className="relative aspect-square bg-[var(--gold-pale)]">
-                  {item.imageUrl ? (
-                    <Image
-                      src={item.imageUrl}
-                      alt={item.name}
-                      fill
-                      className="object-cover"
-                      sizes="(max-width: 512px) 50vw, 256px"
-                      priority={idx < 4}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-4xl">
-                      🍽️
-                    </div>
-                  )}
+                  {/* Every item has a photo: the shop's own, or a representative one. */}
+                  <Image
+                    src={menuItemImage(item).src}
+                    alt={item.name}
+                    fill
+                    className="object-cover"
+                    sizes="(max-width: 512px) 50vw, 256px"
+                    priority={idx < 4}
+                  />
 
                   {/* Qty badge + minus */}
                   {qty > 0 && (
@@ -548,8 +555,9 @@ export default function OrderPage() {
         </div>
       )}
 
-      {IS_DEMO_SHOP && (
+      {(IS_DEMO_SHOP || usesPlaceholderPhotos) && (
         <p className="text-center text-[11px] text-[var(--muted-warm)] pb-24 -mt-2">
+          {!IS_DEMO_SHOP && "Some photos are for illustration · "}
           <Link href="/credits" className="underline hover:text-[var(--brown)]">Food photo credits</Link>
         </p>
       )}
