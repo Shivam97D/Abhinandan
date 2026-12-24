@@ -29,13 +29,19 @@ function optionalText(v: unknown, max: number): string | null | undefined {
   return t ? t : null;
 }
 
-export const GET = withShop("public", async () => {
+export const GET = withShop("public", async (req: NextRequest) => {
   try {
     const items = await prisma.menuItem.findMany({
       orderBy: [{ section: "asc" }, { category: "asc" }, { name: "asc" }],
     });
+    // The CDN caches by URL only. A URL that names its shop (customer pages:
+    // ?shop=<slug>) is the same for everyone, so it may be cached; a bare
+    // /api/menu means "the signed-in user's shop" and must never be shared.
+    const namedShop = new URL(req.url).searchParams.has("shop");
     return NextResponse.json({ items }, {
-      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120" },
+      headers: {
+        "Cache-Control": namedShop ? "public, s-maxage=60, stale-while-revalidate=120" : "private, no-store",
+      },
     });
   } catch (e: unknown) {
     const err = e as { message?: string; code?: string };
