@@ -151,6 +151,8 @@ export type ReceiptData = {
   tokenNumber: string | number;
   billNo: string;
   dateTime: string;
+  /** Dine-in table label (printed bold under the token number). */
+  table?: string | null;
   note?: string;
   items: { name: string; qty: number; price: number }[];
   total: number;
@@ -168,6 +170,27 @@ function twoCols(left: string, right: string): string {
 
 const DIVIDER = "-".repeat(WIDTH) + "\n";
 
+/** Word-wrap to `width` columns so the printer never splits a word mid-line. */
+function wrap(text: string, width: number): string {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/)) {
+    if (!word) continue;
+    let w = word;
+    while (w.length > width) {           // a single over-long word: hard-break it
+      if (line) { lines.push(line); line = ""; }
+      lines.push(w.slice(0, width));
+      w = w.slice(width);
+    }
+    if (!w) continue;
+    if (!line) line = w;
+    else if (line.length + 1 + w.length <= width) line += " " + w;
+    else { lines.push(line); line = w; }
+  }
+  if (line) lines.push(line);
+  return lines.map((l) => l + "\n").join("");
+}
+
 export function buildReceipt(b: ReceiptData): Uint8Array {
   const enc = new TextEncoder();
   const out: number[] = [];
@@ -177,15 +200,22 @@ export function buildReceipt(b: ReceiptData): Uint8Array {
   raw(ESC, 0x40);                    // init
   raw(ESC, 0x61, 1);                 // center
   raw(ESC, 0x45, 1); raw(GS, 0x21, 0x11); // bold + double size
-  txt(b.shopName + "\n");
+  txt(wrap(b.shopName, WIDTH / 2));       // double width = 16 columns
   raw(GS, 0x21, 0x00); raw(ESC, 0x45, 0);  // normal
-  if (b.sub) txt(b.sub + "\n");
+  if (b.sub) txt(wrap(b.sub, WIDTH));
   txt(DIVIDER);
 
   txt("TOKEN\n");
   raw(ESC, 0x45, 1); raw(GS, 0x21, 0x11);
   txt(`#${String(b.tokenNumber).padStart(3, "0")}\n`);
   raw(GS, 0x21, 0x00); raw(ESC, 0x45, 0);
+  if (b.table) {
+    raw(ESC, 0x45, 1);
+    // Labels usually read "Table 3"; others ("Family Room") get a prefix.
+    const t = /^table\b/i.test(b.table) ? b.table : `Table: ${b.table}`;
+    txt(t.toUpperCase().slice(0, WIDTH) + "\n");
+    raw(ESC, 0x45, 0);
+  }
 
   raw(ESC, 0x61, 0);                 // left
   txt(`Bill: ${b.billNo}\n`);

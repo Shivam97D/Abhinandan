@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { prisma } from '@/lib/prisma'
-import { IS_DEMO_SHOP } from '@/lib/demoShop'
+import { IS_DEMO_SHOP, DEFAULT_SHOP_SLUG } from '@/lib/demoShop'
+import { getShop } from '@/lib/shops'
+import { runInShop } from '@/lib/shopContext'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,7 +44,7 @@ export async function POST(req: NextRequest) {
         // Update user password to match the requested one if it already exists
         const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(authId, {
           password: s.password,
-          app_metadata: { role: s.role, tenant: 'live' },
+          app_metadata: { role: s.role, tenant: 'live', shop: DEFAULT_SHOP_SLUG },
           user_metadata: { name: s.username, role: s.role },
         })
         if (updateError) {
@@ -55,7 +57,7 @@ export async function POST(req: NextRequest) {
           email: s.email,
           password: s.password,
           email_confirm: true,
-          app_metadata: { role: s.role, tenant: 'live' },
+          app_metadata: { role: s.role, tenant: 'live', shop: DEFAULT_SHOP_SLUG },
           user_metadata: { name: s.username, role: s.role },
         })
         if (error) {
@@ -66,10 +68,14 @@ export async function POST(req: NextRequest) {
         results.push({ email: s.email, status: 'created', id: authId })
       }
 
-      await prisma.user.updateMany({
-        where: { name: { contains: s.username, mode: 'insensitive' } },
-        data: { supabaseId: authId },
-      })
+      // These are the original shop's accounts: link their profiles in its schema.
+      const home = await getShop(DEFAULT_SHOP_SLUG)
+      if (home) {
+        await runInShop(home, () => prisma.user.updateMany({
+          where: { name: { contains: s.username, mode: 'insensitive' } },
+          data: { supabaseId: authId },
+        }))
+      }
     }
 
     return NextResponse.json({ results })

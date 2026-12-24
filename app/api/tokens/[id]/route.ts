@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(
+export const GET = withShop("public", async (
   _req: NextRequest,
   { params }: { params: { id: string } }
-) {
+) => {
   try {
     const token = await prisma.token.findUnique({
       where: { id: params.id },
@@ -26,4 +27,4 @@ export async function GET(
     console.error("[GET /api/tokens/[id]]", e);
     return NextResponse.json({ error: "Failed to fetch token" }, { status: 500 });
   }
-}
+});

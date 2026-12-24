@@ -9,6 +9,12 @@
 import type { ReceiptData } from "@/lib/escpos";
 import { rt } from "@/lib/demoShop";
 
-export const PRINT_BRIDGE_CHANNEL = rt("print-bridge");
+/** Each shop has its own bridge channel, so one shop's bills never print at another. */
+export function printBridgeChannel(shop?: string | null): string {
+  return rt("print-bridge", shop);
+}
+
+/** @deprecated The original shop's channel — use printBridgeChannel(shop). */
+export const PRINT_BRIDGE_CHANNEL = printBridgeChannel();
 
 export type PrintJob = ReceiptData & { jobId: string };

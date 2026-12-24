@@ -1,20 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
+import { shopChannel } from "@/lib/shopContext";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
 import { businessDate } from "@/lib/businessDay";
 import { createWithToken } from "@/lib/tokens";
-import { rt } from "@/lib/demoShop";
+import { resolveTableForOrder } from "@/lib/tables";
 
 export const dynamic = "force-dynamic";
 
 // POST /api/orders/counter — POS counter order placement
-export async function POST(req: NextRequest) {
+export const POST = withShop("staff", async (req: NextRequest) => {
   try {
     const body = await req.json();
-    const { items, paymentMethod = "cash", mobile } = body;
+    const { items, paymentMethod = "cash", mobile, tableId: rawTableId } = body;
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: "No items provided" }, { status: 400 });
+    }
+
+    // Optional dine-in table (null = counter / takeaway).
+    const table = await resolveTableForOrder(rawTableId);
+    if ("error" in table) {
+      return NextResponse.json({ error: table.error }, { status: 400 });
     }
 
     // Resolve prices from the database — never trust client-supplied prices.
@@ -60,6 +68,8 @@ export async function POST(req: NextRequest) {
           paymentMethod: storedPaymentMethod,
           mobile: mobile || null,
           tokenNumber,
+          tableId: table.tableId,
+          tableLabel: table.tableLabel,
           items: {
             create: lineItems,
           },
@@ -80,7 +90,7 @@ export async function POST(req: NextRequest) {
     const tokenNumber = order.tokenNumber!;
 
     await supabaseAdmin
-      .channel(rt("tokens"))
+      .channel(shopChannel("tokens"))
       .send({
         type: "broadcast",
         event: "new_order",
@@ -92,6 +102,7 @@ export async function POST(req: NextRequest) {
           source: "counter",
           total,
           paymentMethod: storedPaymentMethod,
+          tableLabel: table.tableLabel,
           items: order.items.map((it) => ({
             id: it.id,
             name: it.menuItem?.name ?? "Item",
@@ -111,6 +122,7 @@ export async function POST(req: NextRequest) {
           total: order.total,
           status: order.status,
           tokenStatus,
+          tableLabel: table.tableLabel,
         },
       },
       { status: 201 }
@@ -119,4 +131,4 @@ export async function POST(req: NextRequest) {
     console.error("[POST /api/orders/counter]", e);
     return NextResponse.json({ error: "Failed to create counter order" }, { status: 500 });
   }
-}
+});

@@ -73,6 +73,8 @@ model MenuItem {
   category    String
   available   Boolean     @default(true)
   imageUrl    String?
+  localName   String?     // name in the shop's own language (e.g. Marathi), shown under `name`
+  description String?     // what comes with it, e.g. a thali's contents
   orderItems  OrderItem[]
   teaEntries  TeaQuickEntry[]
   createdAt   DateTime    @default(now())
@@ -88,7 +90,10 @@ model Order {
   mobile        String?
   tokenNumber   Int?
   sessionId     String?
+  tableId       String?     // dine-in: the table this order is served to (null = counter/takeaway)
+  tableLabel    String?     // snapshot of the table's label when ordered (survives renames/deletes)
   createdAt     DateTime    @default(now())
+  table         DiningTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
   items         OrderItem[]
   token         Token?
   payment       Payment?
@@ -184,3 +189,14 @@ model ShopSettings {
   updatedAt           DateTime @updatedAt
 }
 
+// A dine-in table. Each has its own QR code (/order?shop=<slug>&table=<id>):
+// a customer who scans it orders straight to that table.
+model DiningTable {
+  id        String   @id @default(cuid())
+  label     String   @unique   // shown everywhere, e.g. "Table 3" or "Family Room"
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  orders    Order[]
+}

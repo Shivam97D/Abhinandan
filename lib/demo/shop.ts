@@ -127,6 +127,13 @@ async function claim(key: string, value: string, condition: "value-differs" | { 
 }
 
 // ── Restore: settings + menu ─────────────────────────────────────────────────
+/** The demo's dine-in tables. "demo_t2" is DEMO_TABLE_ID (login page card). */
+export const DEMO_TABLES = Array.from({ length: 6 }, (_, i) => ({
+  id: `demo_t${i + 1}`,
+  label: `Table ${i + 1}`,
+  sortOrder: i + 1,
+}));
+
 export async function restoreCatalog(): Promise<void> {
   const settingsData = {
     shopName: DEMO_SETTINGS.shopName,
@@ -168,6 +175,18 @@ export async function restoreCatalog(): Promise<void> {
       create: { id: demoMenuId(m.slug), ...data },
     });
   }
+
+  // Dine-in tables (fixed ids, so the table QR codes and the login page's
+  // "Customer at Table 2" card keep working); visitor-added tables are removed
+  // (their orders keep the table name they were placed at).
+  for (const t of DEMO_TABLES) {
+    await prisma.diningTable.upsert({
+      where: { id: t.id },
+      update: { label: t.label, sortOrder: t.sortOrder, active: true },
+      create: { id: t.id, label: t.label, sortOrder: t.sortOrder, active: true },
+    });
+  }
+  await prisma.diningTable.deleteMany({ where: { id: { notIn: DEMO_TABLES.map((t) => t.id) } } });
 
   // Items visitors added: drop them if never ordered, otherwise hide them.
   const extras = await prisma.menuItem.findMany({
@@ -315,9 +334,14 @@ async function insertSimulatedOrders(times: Date[], menu: MenuRow[], resetTime: 
           items.push({ id: randomUUID(), orderId, menuItemId: m.id, qty, price: m.price });
         }
         const served = new Date(createdAt.getTime() + randInt(6, 15) * 60_000);
+        // About a third of customer QR orders come from a table.
+        const source = Math.random() < 0.55 ? "counter" : "customer";
+        const table = source === "customer" && Math.random() < 0.35 ? DEMO_TABLES[randInt(0, DEMO_TABLES.length - 1)] : null;
         orders.push({
           id: orderId,
-          source: Math.random() < 0.55 ? "counter" : "customer",
+          source,
+          tableId: table?.id ?? null,
+          tableLabel: table?.label ?? null,
           status: "confirmed",
           total,
           paymentMethod: Math.random() < 0.58 ? "upi" : "cash",

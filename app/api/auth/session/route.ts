@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/utils/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase";
-import { IS_DEMO_SHOP, authRole, belongsToThisShop } from "@/lib/demoShop";
+import { IS_DEMO_SHOP, authRole, authShop, belongsToThisShop, isPlatformAdmin } from "@/lib/demoShop";
+import { getShop } from "@/lib/shops";
+import { runInShop } from "@/lib/shopContext";
 
 export const dynamic = "force-dynamic";
 
@@ -35,9 +37,13 @@ export async function POST(req: NextRequest) {
     // POS credential can't run two shops at once. Owner & manager are supervisory
     // and may use multiple devices freely (no lockout when switching phone/laptop).
     const ENFORCED_ROLES = ["snacks_staff"];
-    const isExempt = authUser.email === "admin@abhinandan.in";
+    const isExempt = authUser.email === "admin@abhinandan.in" || isPlatformAdmin(authUser);
+    // This runs right after sign-in, before a session cookie exists, so the shop
+    // comes from the account itself (its profile row lives in that shop's schema).
+    const shop = await getShop(authShop(authUser));
+    if (!shop) return NextResponse.json({ error: "Shop not found" }, { status: 404 });
 
-    let sessionToken = null;
+    let sessionToken: string | null = null;
 
     if (!isExempt && ENFORCED_ROLES.includes(role)) {
       // Generate a new random session token — this rotates the DB token, which
@@ -45,10 +51,12 @@ export async function POST(req: NextRequest) {
       sessionToken = Math.random().toString(36).substring(2) + Date.now().toString(36);
 
       // updateMany (not update) so it never throws if the row is missing.
-      await prisma.user.updateMany({
-        where: { supabaseId: authUser.id },
-        data: { sessionToken },
-      });
+      await runInShop(shop, () =>
+        prisma.user.updateMany({
+          where: { supabaseId: authUser.id },
+          data: { sessionToken },
+        }),
+      );
 
       // Notify any other open device for this account to log out immediately.
       await supabaseAdmin

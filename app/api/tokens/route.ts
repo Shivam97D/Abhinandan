@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
+import { shopChannel } from "@/lib/shopContext";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
 import { businessDate } from "@/lib/businessDay";
-import { rt } from "@/lib/demoShop";
 import { ensureDemoShop } from "@/lib/demo/shop";
 
 export const dynamic = "force-dynamic";
 
 const VALID_STATUSES = ["awaiting_payment", "pending", "preparing", "ready", "served"];
 
-export async function GET() {
+export const GET = withShop("staff", async () => {
   try {
     await ensureDemoShop(); // no-op on the live shop
     const settings = await prisma.shopSettings.findUnique({
@@ -36,9 +37,9 @@ export async function GET() {
     console.error("[GET /api/tokens]", e);
     return NextResponse.json({ error: "Failed to fetch tokens" }, { status: 500 });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
+export const PATCH = withShop("staff", async (req: NextRequest) => {
   try {
     const body = await req.json();
     const { tokenId, status, confirmedPaymentMethod, orderAction } = body;
@@ -59,7 +60,7 @@ export async function PATCH(req: NextRequest) {
       const orderStatus = orderAction === "unconfirm" ? "cancelled" : "pending";
       await prisma.order.update({ where: { id: tok.orderId }, data: { status: orderStatus } });
       await supabaseAdmin
-        .channel(rt("tokens"))
+        .channel(shopChannel("tokens"))
         .send({ type: "broadcast", event: "order_status", payload: { tokenId, orderStatus, tokenNumber: tok.tokenNumber } })
         .catch(() => {});
       return NextResponse.json({ success: true });
@@ -86,7 +87,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     await supabaseAdmin
-      .channel(rt("tokens"))
+      .channel(shopChannel("tokens"))
       .send({
         type: "broadcast",
         event: "token_update",
@@ -99,4 +100,4 @@ export async function PATCH(req: NextRequest) {
     console.error("[PATCH /api/tokens]", e);
     return NextResponse.json({ error: "Failed to update token" }, { status: 500 });
   }
-}
+});

@@ -1,5 +1,5 @@
 import { handleSchedule } from "@vercel/schedules";
-import { prisma } from "@/lib/prisma";
+import { basePrisma } from "@/lib/prisma";
 import { IS_DEMO_SHOP } from "@/lib/demoShop";
 import { ensureDemoShop } from "@/lib/demo/shop";
 
@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
 // demo. On the demo deployment it also runs the daily menu/login restore and
 // history top-up, so the demo is fresh before the first visitor of the day.
 export const POST = handleSchedule(async (metadata) => {
-  await prisma.$queryRaw`SELECT 1`;
+  // One query keeps the whole database (every shop + the demo) awake.
+  await basePrisma.$queryRaw`SELECT 1`;
   if (IS_DEMO_SHOP) await ensureDemoShop();
   console.log(`[keepalive] ${metadata.name} ${metadata.executionId} ok (demo=${IS_DEMO_SHOP})`);
 });

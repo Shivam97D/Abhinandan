@@ -5,22 +5,34 @@ import { Printer, Wifi, WifiOff, Loader2, CheckCircle2, Lock } from "lucide-reac
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import { usePrinter } from "@/hooks/usePrinter";
-import { PRINT_BRIDGE_CHANNEL, type PrintJob } from "@/lib/printBridge";
+import { printBridgeChannel, type PrintJob } from "@/lib/printBridge";
+import { readCustomerParams, useShopInfo } from "@/lib/shopClient";
+import { shopDisplayName } from "@/components/Logo";
 
 // A dedicated "printer bridge" page — meant to be left open on a spare device
 // (typically an Android phone, wired or paired to the thermal printer) when
 // the POS itself is run from a device that can't do WebUSB/Bluetooth (iPhone
 // Safari has neither). The POS hands off every bill it can't print locally to
 // this page over realtime; this page just prints whatever it receives.
+// Which shop's bills: ?shop=<slug> (the POS links here with it); none means the
+// original shop, so a station bookmarked before multi-shop keeps working.
 const UNLOCK_KEY = "print-connect-unlocked";
 const STATION_PIN = process.env.NEXT_PUBLIC_PRINT_BRIDGE_PIN || "2580";
 
-type LogEntry = { id: string; tokenNumber: number | string; total: number; ok: boolean; at: Date };
+type LogEntry = { id: string; tokenNumber: number | string; total: number; table?: string | null; ok: boolean; at: Date };
 
 export default function PrintConnectPage() {
   const [unlocked, setUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState(false);
+
+  // The shop this station prints for (read from the URL after mount).
+  const [shopSlug, setShopSlug] = useState<string | null>(null);
+  useEffect(() => {
+    setShopSlug(readCustomerParams().shop);
+  }, []);
+  const shopInfo = useShopInfo(shopSlug);
+  const shopLabel = shopDisplayName(shopInfo);
 
   useEffect(() => {
     if (localStorage.getItem(UNLOCK_KEY) === "true") setUnlocked(true);
@@ -46,17 +58,19 @@ export default function PrintConnectPage() {
   // Once a printer is connected, announce presence on the shared channel (so
   // the POS's status dot lights up) and print every job that arrives.
   useEffect(() => {
-    if (!unlocked || !printer) return;
+    if (!unlocked || !printer || !shopSlug) return;
     const supabase = createClient();
-    const channel = supabase.channel(PRINT_BRIDGE_CHANNEL, {
+    // This shop's bridge channel only — another shop's bills never print here.
+    const channel = supabase.channel(printBridgeChannel(shopSlug), {
       config: { presence: { key: `printer-${Math.random().toString(36).slice(2)}` } },
     });
     channel
       .on("broadcast", { event: "job" }, ({ payload }) => {
         const job = payload as PrintJob;
+        const entry = { id: job.jobId, tokenNumber: job.tokenNumber, total: job.total, table: job.table ?? null };
         print(job)
-          .then((ok) => setLog((prev) => [{ id: job.jobId, tokenNumber: job.tokenNumber, total: job.total, ok, at: new Date() }, ...prev.slice(0, 19)]))
-          .catch(() => setLog((prev) => [{ id: job.jobId, tokenNumber: job.tokenNumber, total: job.total, ok: false, at: new Date() }, ...prev.slice(0, 19)]));
+          .then((ok) => setLog((prev) => [{ ...entry, ok, at: new Date() }, ...prev.slice(0, 19)]))
+          .catch(() => setLog((prev) => [{ ...entry, ok: false, at: new Date() }, ...prev.slice(0, 19)]));
       })
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -64,7 +78,7 @@ export default function PrintConnectPage() {
         }
       });
     return () => { supabase.removeChannel(channel); };
-  }, [unlocked, printer, print]);
+  }, [unlocked, printer, print, shopSlug]);
 
   if (!unlocked) {
     return (
@@ -72,6 +86,7 @@ export default function PrintConnectPage() {
         <form onSubmit={tryUnlock} className="w-full max-w-xs bg-white rounded-2xl shadow-xl p-6 flex flex-col items-center gap-4">
           <Lock size={28} className="text-[var(--maroon-deep)]" />
           <h1 className="font-bold text-lg text-[var(--maroon-deep)]">Print Station</h1>
+          {shopLabel && <p className="-mt-3 text-sm font-semibold text-[var(--brown)]">{shopLabel}</p>}
           <p className="text-xs text-[var(--muted-warm)] text-center">Enter the station PIN to connect this device to the printer.</p>
           <input
             type="password" inputMode="numeric" autoFocus value={pinInput}
@@ -89,7 +104,7 @@ export default function PrintConnectPage() {
   return (
     <div className="min-h-screen bg-[var(--gold-bg)] flex flex-col">
       <header className="heritage-texture px-4 py-3 flex items-center justify-between" style={{ background: "var(--maroon-deep)" }}>
-        <Logo variant="light" size={22} />
+        <Logo variant="light" size={22} shop={shopInfo} />
         <span className="text-xs font-bold text-[var(--gold-pale)] opacity-70">Print Station</span>
       </header>
 
@@ -104,6 +119,11 @@ export default function PrintConnectPage() {
             <p className="text-[11px] text-[var(--muted-warm)] truncate">
               {printer ? `${printer.kind === "usb" ? "USB" : "Bluetooth"} · ${printer.name}` : "Connect the printer below"}
             </p>
+            {shopInfo && (
+              <p className="text-[11px] text-[var(--ink)] truncate mt-0.5">
+                Printing bills for <span className="font-bold">{shopInfo.name}</span>
+              </p>
+            )}
           </div>
         </div>
 
@@ -163,7 +183,10 @@ export default function PrintConnectPage() {
             <div className="space-y-1.5">
               {log.map((l) => (
                 <div key={l.id} className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-[#EDE8E0] text-xs">
-                  <span className="font-semibold text-[var(--ink)]">#{String(l.tokenNumber).padStart(3, "0")}</span>
+                  <span className="font-semibold text-[var(--ink)]">
+                    #{String(l.tokenNumber).padStart(3, "0")}
+                    {l.table && <span className="ml-1.5 font-normal text-[var(--muted-warm)]">🪑 {l.table}</span>}
+                  </span>
                   <span className="text-[var(--muted-warm)]">₹{l.total}</span>
                   {l.ok
                     ? <CheckCircle2 size={14} className="text-green-500" />

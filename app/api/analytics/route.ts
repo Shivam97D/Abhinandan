@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
 import { businessDate, businessDayStart, addDays, istHour, weekdayName } from "@/lib/businessDay";
 import { ensureDemoShop } from "@/lib/demo/shop";
@@ -9,7 +10,7 @@ function fmt(n: number) {
   return Math.round(n);
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withShop("staff", async (req: NextRequest) => {
   try {
     const period = (req.nextUrl.searchParams.get("period") || "Today").toLowerCase() as
       | "today"
@@ -142,6 +143,7 @@ export async function GET(req: NextRequest) {
       status: t.status,
       paymentMethod: t.order.paymentMethod,
       total: t.order.total,
+      tableLabel: t.order.tableLabel,
       items: t.order.items.map((i) => `${i.menuItem?.name ?? "Item"} ×${i.qty}`).join(" · "),
     }));
 
@@ -150,6 +152,7 @@ export async function GET(req: NextRequest) {
       id: o.id,
       tokenNumber: o.tokenNumber ? `#${String(o.tokenNumber).padStart(3, "0")}` : "—",
       source: o.source,
+      tableLabel: o.tableLabel,
       items: o.items.map((i) => `${i.menuItem?.name ?? "Item"} ×${i.qty}`).join(", "),
       amount: fmt(o.total),
       paymentMethod: o.paymentMethod || "pending",
@@ -214,4 +217,4 @@ export async function GET(req: NextRequest) {
     console.error("[GET /api/analytics]", e);
     return NextResponse.json({ error: "Failed to compute analytics" }, { status: 500 });
   }
-}
+});

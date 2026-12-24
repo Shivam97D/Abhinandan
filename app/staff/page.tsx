@@ -6,6 +6,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { IS_DEMO_SHOP } from "@/lib/demoShop";
+import { useStaffShop } from "@/lib/shopClient";
 
 type StaffMember = {
   id: string;
@@ -48,6 +49,11 @@ export default function StaffPage() {
   useSessionGuard();
   const [staff, setStaff]               = useState<StaffMember[]>([]);
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
+  const shop = useStaffShop();
+  const [origin, setOrigin] = useState("");
+  const [linkCopied, setLinkCopied] = useState(false);
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  const signupLink = shop && origin ? `${origin}/signup?shop=${shop.slug}` : "";
   const [loading, setLoading]           = useState(true);
   const [showForm, setShowForm]         = useState(false);
   const [form, setForm]                 = useState<FormState>(BLANK);
@@ -171,6 +177,23 @@ export default function StaffPage() {
               </div>
             ))}
           </div>
+
+          {/* This shop's staff signup link: accounts made through it wait under Pending. */}
+          {!IS_DEMO_SHOP && signupLink && (
+            <div className="card-warm p-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-[var(--maroon-deep)]">Staff signup link</p>
+                <p className="text-[11px] text-[var(--muted-warm)]">Share it with new staff. Their account appears below under Pending until you assign a role.</p>
+                <p className="text-xs font-mono text-[var(--brown)] truncate mt-1">{signupLink}</p>
+              </div>
+              <button
+                onClick={() => { navigator.clipboard?.writeText(signupLink).then(() => { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 1800); }).catch(() => {}); }}
+                className="h-9 px-4 rounded-lg border border-[var(--border-warm)] text-sm text-[var(--brown)] hover:bg-[var(--hover-warm)] shrink-0"
+              >
+                {linkCopied ? "Copied ✓" : "Copy link"}
+              </button>
+            </div>
+          )}
 
           {/* Staff cards */}
           {loading ? (

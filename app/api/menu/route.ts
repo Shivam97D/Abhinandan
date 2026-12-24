@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
+import { shopChannel } from "@/lib/shopContext";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
-import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { IS_DEMO_SHOP } from "@/lib/demoShop";
 import { isSampleMenuItem } from "@/lib/demo/shop";
 
 export const dynamic = "force-dynamic";
 
 async function triggerMenuBroadcast() {
   await supabaseAdmin
-    .channel(rt("menu"))
+    .channel(shopChannel("menu"))
     .send({
       type: "broadcast",
       event: "menu_update",
@@ -18,7 +20,16 @@ async function triggerMenuBroadcast() {
 }
 
 
-export async function GET() {
+/** Optional text field: trimmed, capped; "" / null → null; undefined → not sent. */
+function optionalText(v: unknown, max: number): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== "string") return undefined;
+  const t = v.trim().slice(0, max);
+  return t ? t : null;
+}
+
+export const GET = withShop("public", async () => {
   try {
     const items = await prisma.menuItem.findMany({
       orderBy: [{ section: "asc" }, { category: "asc" }, { name: "asc" }],
@@ -31,12 +42,14 @@ export async function GET() {
     console.error("[GET /api/menu]", e);
     return NextResponse.json({ error: "Failed to fetch menu", detail: err?.message, code: err?.code }, { status: 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = withShop("staff", async (req: NextRequest) => {
   try {
     const body = await req.json();
     const { name, price, category, section, imageUrl } = body;
+    const localName = optionalText(body.localName, 80);
+    const description = optionalText(body.description, 200);
 
     if (!name || !price || !category || !section) {
       return NextResponse.json({ error: "name, price, category, section required" }, { status: 400 });
@@ -49,6 +62,8 @@ export async function POST(req: NextRequest) {
         category: category.trim(),
         section,
         imageUrl: imageUrl || null,
+        localName: localName ?? null,
+        description: description ?? null,
         available: true,
       },
     });
@@ -60,12 +75,14 @@ export async function POST(req: NextRequest) {
     console.error("[POST /api/menu]", e);
     return NextResponse.json({ error: "Failed to create menu item" }, { status: 500 });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
+export const PATCH = withShop("staff", async (req: NextRequest) => {
   try {
     const body = await req.json();
     const { id, available, price, name, category, section, imageUrl } = body;
+    const localName = optionalText(body.localName, 80);
+    const description = optionalText(body.description, 200);
 
     if (!id) {
       return NextResponse.json({ error: "id is required" }, { status: 400 });
@@ -80,6 +97,8 @@ export async function PATCH(req: NextRequest) {
         ...(category !== undefined ? { category: category.trim() } : {}),
         ...(section !== undefined ? { section } : {}),
         ...(imageUrl !== undefined ? { imageUrl } : {}),
+        ...(localName !== undefined ? { localName } : {}),
+        ...(description !== undefined ? { description } : {}),
       },
     });
 
@@ -90,9 +109,9 @@ export async function PATCH(req: NextRequest) {
     console.error("[PATCH /api/menu]", e);
     return NextResponse.json({ error: "Failed to update menu item" }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
+export const DELETE = withShop("staff", async (req: NextRequest) => {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
@@ -119,4 +138,4 @@ export async function DELETE(req: NextRequest) {
     console.error("[DELETE /api/menu]", e);
     return NextResponse.json({ error: "Failed to delete menu item" }, { status: 500 });
   }
-}
+});

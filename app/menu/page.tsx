@@ -8,6 +8,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { createClient } from "@/utils/supabase/client";
 import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { useStaffShop } from "@/lib/shopClient";
 
 type Section = "snacks";
 
@@ -19,7 +20,12 @@ type MenuItem = {
   section: Section;
   available: boolean;
   imageUrl: string | null;
+  localName?: string | null;   // name in the shop's language (e.g. Marathi)
+  description?: string | null; // e.g. what a thali includes
 };
+
+const LOCAL_NAME_MAX = 80;
+const DESCRIPTION_MAX = 200;
 
 const SECTION_EMOJI: Record<string, string> = { snacks: "🍟" };
 
@@ -32,11 +38,14 @@ type FormState = {
   imageUrl: string;
   imageFile: File | null;
   available: boolean;
+  localName: string;
+  description: string;
 };
 
 const BLANK: FormState = {
   name: "", price: "", category: "Snacks", section: "snacks",
   imageUrl: "", imageFile: null, available: true,
+  localName: "", description: "",
 };
 
 export default function MenuPage() {
@@ -52,6 +61,8 @@ export default function MenuPage() {
   const [showCustomCat, setShowCustomCat] = useState(false);
   const [customCat, setCustomCat] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const shop = useStaffShop();
+  const shopSlug = shop?.slug ?? null;
 
   const load = (silent = false) => {
     if (!silent) setLoading(true);
@@ -66,10 +77,14 @@ export default function MenuPage() {
 
   useEffect(() => {
     load();
+  }, []);
 
+  // Live menu updates on this shop's channel, once the shop is known.
+  useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("menu"))
+      .channel(rt("menu", shopSlug))
       .on("broadcast", { event: "menu_update" }, () => {
         load(true); // Load silently in the background
       })
@@ -78,11 +93,13 @@ export default function MenuPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [shopSlug]);
 
   const filtered = items.filter((i) => {
-    const matchSearch = i.name.toLowerCase().includes(search.toLowerCase()) ||
-      i.category.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    const matchSearch = i.name.toLowerCase().includes(q) ||
+      i.category.toLowerCase().includes(q) ||
+      (i.localName ?? "").toLowerCase().includes(q);
     return matchSearch;
   });
 
@@ -110,6 +127,8 @@ export default function MenuPage() {
       imageUrl: item.imageUrl || "",
       imageFile: null,
       available: item.available,
+      localName: item.localName ?? "",
+      description: item.description ?? "",
     });
     setShowForm(true);
   };
@@ -174,6 +193,9 @@ export default function MenuPage() {
         section: "snacks",
         imageUrl: imageUrl || null,
         available: form.available,
+        // Optional; an emptied field is saved as "none".
+        localName: form.localName.trim(),
+        description: form.description.trim(),
       };
 
       if (form.id) {
@@ -276,7 +298,13 @@ export default function MenuPage() {
                   {/* Info */}
                   <div className="p-3">
                     <p className="font-semibold text-sm text-[var(--ink)] truncate">{item.name}</p>
+                    {item.localName && (
+                      <p className="text-xs text-[var(--brown)] truncate leading-normal">{item.localName}</p>
+                    )}
                     <p className="text-[10px] text-[var(--muted-warm)] capitalize">{item.category}</p>
+                    {item.description && (
+                      <p className="text-[10px] text-[var(--muted-warm)] line-clamp-2 mt-0.5" title={item.description}>{item.description}</p>
+                    )}
                     <p className="font-bold text-[var(--amber-brand)] mt-0.5">₹{item.price}</p>
 
                     {/* Actions */}
@@ -397,6 +425,36 @@ export default function MenuPage() {
                   placeholder="e.g. Vada Pav"
                   className="w-full h-11 px-4 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:border-[var(--brown)] focus:outline-none"
                 />
+              </div>
+
+              {/* Local-language name (optional) */}
+              <div className="mb-4">
+                <label className="block text-xs font-semibold text-[var(--ink)] mb-1.5 uppercase tracking-wide">
+                  Local name <span className="normal-case font-normal text-[var(--muted-warm)]">(optional, e.g. Marathi)</span>
+                </label>
+                <input
+                  value={form.localName}
+                  onChange={(e) => setForm((f) => ({ ...f, localName: e.target.value }))}
+                  placeholder="e.g. वडा पाव"
+                  maxLength={LOCAL_NAME_MAX}
+                  className="w-full h-11 px-4 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] focus:border-[var(--brown)] focus:outline-none"
+                />
+              </div>
+
+              {/* Description (optional) */}
+              <div className="mb-4">
+                <label className="block text-xs font-semibold text-[var(--ink)] mb-1.5 uppercase tracking-wide">
+                  Description / what&apos;s included <span className="normal-case font-normal text-[var(--muted-warm)]">(optional)</span>
+                </label>
+                <textarea
+                  value={form.description}
+                  onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+                  placeholder="e.g. 2 chapati, sabji, dal, rice, papad"
+                  maxLength={DESCRIPTION_MAX}
+                  rows={2}
+                  className="w-full px-4 py-2.5 bg-[var(--gold-bg)] border border-[var(--border-warm)] rounded-lg text-[var(--ink)] text-sm focus:border-[var(--brown)] focus:outline-none resize-none"
+                />
+                <p className="text-[10px] text-[var(--muted-warm)] text-right mt-0.5">{form.description.length}/{DESCRIPTION_MAX}</p>
               </div>
 
               {/* Price */}

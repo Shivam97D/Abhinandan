@@ -1,10 +1,13 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { IS_DEMO_SHOP, authRole, belongsToThisShop } from '@/lib/demoShop'
+import {
+  IS_DEMO_SHOP, ADMIN_SHOP_COOKIE, SHOP_HEADER, ROLE_HEADER,
+  authRole, belongsToThisShop, isPlatformAdmin, staffShopFor,
+} from '@/lib/demoShop'
 
 // ── Page routes that require a logged-in staff user ──────────────────────────
-const PROTECTED_PAGES = ['/dashboard', '/counter', '/orders', '/menu', '/reports', '/staff', '/settings', '/serving']
+const PROTECTED_PAGES = ['/dashboard', '/counter', '/orders', '/menu', '/reports', '/staff', '/settings', '/serving', '/tables', '/admin']
 
 // Roles that have actual access. Anything else (e.g. a freshly self-signed-up
 // "pending" account, or a missing role) gets NO access until the owner assigns one.
@@ -23,6 +26,8 @@ function isPublicApi(pathname: string, method: string): boolean {
   if (pathname.startsWith('/api/orders/session/') && method === 'GET') return true // past tickets for this device
   // Customer token status (single-token reads only — never the staff collection)
   if (pathname.startsWith('/api/tokens/') && method === 'GET') return true // /api/tokens/[id] + /by-number/[n]
+  // A table QR: the customer menu looks up that one table (label, still active?)
+  if (pathname.startsWith('/api/tables/') && method === 'GET') return true
   // Self-handling / secret-gated auth utilities
   if (pathname === '/api/auth/logout') return true
   if (pathname === '/api/auth/session' && method === 'POST') return true    // self-authenticates via Bearer access token
@@ -42,7 +47,23 @@ function isOwnerOnlyApi(pathname: string, method: string): boolean {
   if (pathname === '/api/menu' && method !== 'GET') return true            // create/edit/delete menu
   if (pathname === '/api/settings' && method !== 'GET') return true        // change shop config / UPI id
   if (pathname === '/api/orders' && method === 'GET') return true          // full order ledger
+  if (pathname.startsWith('/api/tables') && method !== 'GET') return true   // add / rename / remove tables
   return false
+}
+
+// ── API endpoints for the platform admin only (every shop) ─────────────────
+function isPlatformAdminApi(pathname: string): boolean {
+  return pathname.startsWith('/api/admin/shops')
+}
+
+/** Incoming headers minus any client-supplied shop/role, plus the verified ones. */
+function forwardHeaders(request: NextRequest, shop?: string, role?: string): Headers {
+  const h = new Headers(request.headers)
+  h.delete(SHOP_HEADER)
+  h.delete(ROLE_HEADER)
+  if (shop) h.set(SHOP_HEADER, shop)
+  if (role) h.set(ROLE_HEADER, role)
+  return h
 }
 
 function makeClient(request: NextRequest) {
@@ -85,7 +106,7 @@ export async function middleware(request: NextRequest) {
     // Public allowlist short-circuits before any auth lookup (keeps the
     // customer order flow fast — no network round-trip to Supabase).
     if (isPublicApi(pathname, method)) {
-      return NextResponse.next({ request })
+      return NextResponse.next({ request: { headers: forwardHeaders(request) } })
     }
 
     // Everything else requires a network-validated user OF THIS SHOP. A demo-shop
@@ -111,16 +132,29 @@ export async function middleware(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden — owner access required' }, { status: 403 })
     }
 
+    if (isPlatformAdminApi(pathname) && !isPlatformAdmin(user)) {
+      return NextResponse.json({ error: 'Forbidden — platform admin only' }, { status: 403 })
+    }
+
     // The Manager (section_manager) is confined to the serving console: token
-    // endpoints + the session-token utility. Block everything else.
+    // endpoints, the session-token utility and the list of the shop's dining
+    // tables (read-only, so the console knows whether the shop serves at tables).
     if (role === 'section_manager') {
-      const managerAllowed = pathname.startsWith('/api/tokens') || pathname === '/api/auth/session'
+      const managerAllowed =
+        pathname.startsWith('/api/tokens') ||
+        pathname === '/api/auth/session' ||
+        (pathname === '/api/tables' && method === 'GET')
       if (!managerAllowed) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
     }
 
-    return getResponse()
+    // Hand the route its shop + role (lib/shopRoute.ts reads them). Any cookies
+    // the auth refresh set are carried over to the forwarded response.
+    const shop = staffShopFor(user, request.cookies.get(ADMIN_SHOP_COOKIE)?.value)
+    const res = NextResponse.next({ request: { headers: forwardHeaders(request, shop, role) } })
+    getResponse().cookies.getAll().forEach((c) => res.cookies.set(c))
+    return res
   }
 
   // ── Page routes: redirect-based protection ────────────────────────────────
@@ -138,6 +172,10 @@ export async function middleware(request: NextRequest) {
 
   if (user) {
     const role = authRole(user) ?? ''
+    // The all-shops overview is for the platform admin only.
+    if (pathname.startsWith('/admin') && !isPlatformAdmin(user)) {
+      return NextResponse.redirect(new URL('/dashboard', request.url))
+    }
     if (!VALID_ROLES.includes(role)) {
       // Pending / unassigned account: only the /pending screen is allowed.
       if (pathname !== '/pending' && (isProtected || pathname === '/login')) {

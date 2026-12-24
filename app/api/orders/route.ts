@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
+import { shopChannel } from "@/lib/shopContext";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
 import { businessDate } from "@/lib/businessDay";
 import { createWithToken } from "@/lib/tokens";
-import { rt } from "@/lib/demoShop";
+import { resolveTableForOrder } from "@/lib/tables";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = withShop("staff", async () => {
   try {
     const orders = await prisma.order.findMany({
       include: {
@@ -23,9 +25,9 @@ export async function GET() {
     console.error("[GET /api/orders]", e);
     return NextResponse.json({ error: "Failed to fetch orders" }, { status: 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = withShop("public", async (req: NextRequest) => {
   try {
     const body = await req.json();
     // `source` is intentionally NOT taken from the body: this is the public,
@@ -61,6 +63,13 @@ export async function POST(req: NextRequest) {
 
     const total = lineItems.reduce((s, i) => s + i.price * i.qty, 0);
 
+    // Table QR: the customer orders straight to a dine-in table of this shop.
+    // No tableId = a counter / takeaway order, exactly as before.
+    const table = await resolveTableForOrder(body.tableId);
+    if ("error" in table) {
+      return NextResponse.json({ error: table.error }, { status: 400 });
+    }
+
     // Settings drive both the business-day boundary (token reset) and UPI confirm.
     const settings = await prisma.shopSettings.findUnique({
       where: { id: "default" },
@@ -85,6 +94,8 @@ export async function POST(req: NextRequest) {
           mobile: mobile || null,
           tokenNumber,
           sessionId: sessionId || null,
+          tableId: table.tableId,
+          tableLabel: table.tableLabel,
           items: {
             create: lineItems,
           },
@@ -106,7 +117,7 @@ export async function POST(req: NextRequest) {
 
     // Broadcast new order with full item details so counter queue renders immediately
     await supabaseAdmin
-      .channel(rt("tokens"))
+      .channel(shopChannel("tokens"))
       .send({
         type: "broadcast",
         event: "new_order",
@@ -118,6 +129,7 @@ export async function POST(req: NextRequest) {
           source: "customer",
           total,
           paymentMethod: isCounterPending ? null : paymentMethod,
+          tableLabel: order.tableLabel,
           items: order.items.map((it) => ({
             id: it.id,
             name: it.menuItem?.name ?? "Item",
@@ -137,6 +149,7 @@ export async function POST(req: NextRequest) {
           total: order.total,
           status: order.status,
           tokenStatus,
+          tableLabel: order.tableLabel,
         },
       },
       { status: 201 }
@@ -145,4 +158,4 @@ export async function POST(req: NextRequest) {
     console.error("[POST /api/orders]", e);
     return NextResponse.json({ error: "Failed to create order" }, { status: 500 });
   }
-}
+});

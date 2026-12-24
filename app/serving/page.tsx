@@ -7,6 +7,7 @@ import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
 import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { useMe } from "@/lib/shopClient";
 
 type OrderItem = { id: string; qty: number; price: number; menuItem: { name: string } };
 type TokenEntry = {
@@ -19,9 +20,12 @@ type TokenEntry = {
     total: number;
     paymentMethod: string | null;
     mobile: string | null;
+    tableLabel?: string | null; // dine-in table (null = counter / takeaway)
     items: OrderItem[];
   };
 };
+
+type TableFilter = "all" | "tables" | "counter";
 
 // Status settings
 const STATUS_COLORS: Record<string, { bg: string; text: string; border: string }> = {
@@ -99,6 +103,13 @@ export default function ServingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const me = useMe();
+  const shopSlug = me?.shop?.slug ?? null;
+  const role = me?.user?.role ?? null;
+  // Table labels / the filter appear only for shops that serve tables, so a
+  // counter-only shop's console looks exactly as before.
+  const [usesTables, setUsesTables] = useState(false);
+  const [tableFilter, setTableFilter] = useState<TableFilter>("all");
 
   // Load active tokens
   const loadQueue = async () => {
@@ -106,8 +117,10 @@ export default function ServingPage() {
       const res = await fetch("/api/tokens");
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load tokens");
+      const all: TokenEntry[] = data.tokens || [];
+      if (all.some((t) => t.order?.tableLabel)) setUsesTables(true);
       // Filter out serving page irrelevant statuses
-      const active = (data.tokens || []).filter((t: TokenEntry) => 
+      const active = all.filter((t: TokenEntry) =>
         ["pending", "preparing", "ready"].includes(t.status)
       );
       setQueue(active);
@@ -122,12 +135,26 @@ export default function ServingPage() {
     loadQueue();
   }, []);
 
-  // Supabase Realtime Channel
+  // Does this shop have dine-in tables? (Every staff role can read the list;
+  // orders that carry a table also switch this on.)
   useEffect(() => {
+    if (!role) return;
+    fetch("/api/tables", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.tables) && d.tables.some((t: { active?: boolean }) => t.active)) setUsesTables(true);
+      })
+      .catch(() => {});
+  }, [role]);
+
+  // Supabase Realtime Channel — this shop's tokens, once the shop is known.
+  useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("tokens"))
+      .channel(rt("tokens", shopSlug))
       .on("broadcast", { event: "new_order" }, ({ payload }) => {
+        if (payload?.tableLabel) setUsesTables(true);
         if (["pending", "preparing", "ready"].includes(payload.status)) {
           loadQueue();
           if (soundEnabled) playKitchenChime("new");
@@ -162,7 +189,7 @@ export default function ServingPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [soundEnabled]);
+  }, [soundEnabled, shopSlug]);
 
   // Transition token status
   const transitionStatus = async (token: TokenEntry, nextStatus: string) => {
@@ -203,6 +230,12 @@ export default function ServingPage() {
       ready: queue.filter((t) => t.status === "ready").length,
     };
   }, [queue]);
+
+  const tableCount = useMemo(() => queue.filter((t) => t.order.tableLabel).length, [queue]);
+  const shown = useMemo(() => {
+    if (!usesTables || tableFilter === "all") return queue;
+    return queue.filter((t) => (tableFilter === "tables" ? !!t.order.tableLabel : !t.order.tableLabel));
+  }, [queue, usesTables, tableFilter]);
 
   return (
     <div className="min-h-screen bg-[#F8F5F0] text-[var(--ink)] flex flex-col font-sans">
@@ -294,15 +327,58 @@ export default function ServingPage() {
             </div>
           </div>
         ) : (
+          <>
+          {/* Dine-in shops: All / Tables / Counter */}
+          {usesTables && (
+            <div className="flex items-center gap-1.5 mb-4" role="tablist" aria-label="Filter orders">
+              {([
+                ["all", `All (${queue.length})`],
+                ["tables", `🪑 Tables (${tableCount})`],
+                ["counter", `Counter (${queue.length - tableCount})`],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={tableFilter === key}
+                  onClick={() => setTableFilter(key)}
+                  className="h-8 px-3 rounded-full text-xs font-bold border transition-colors"
+                  style={{
+                    background: tableFilter === key ? "var(--maroon-deep)" : "white",
+                    color: tableFilter === key ? "var(--gold-pale)" : "var(--muted-warm)",
+                    borderColor: tableFilter === key ? "var(--maroon-deep)" : "var(--border-warm)",
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {shown.length === 0 && (
+            <p className="text-center text-xs text-[var(--muted-warm)] py-16">
+              {tableFilter === "tables" ? "No table orders right now." : "No counter orders right now."}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
-            {queue.map((token) => {
+            {shown.map((token) => {
               const sc = STATUS_COLORS[token.status] || STATUS_COLORS.pending;
+              const table = token.order.tableLabel;
               return (
                 <div 
                   key={token.id} 
                   className="bg-white rounded-2xl border border-[var(--border-warm)] flex flex-col justify-between overflow-hidden shadow-md hover:shadow-lg transition-all duration-200"
                 >
-                  
+
+                  {/* Dine-in: where to serve — big and first, so the waiter can't miss it */}
+                  {table && (
+                    <div
+                      className="flex items-center justify-center gap-2 px-3 py-2 sm:py-2.5"
+                      style={{ background: "var(--maroon-deep)", color: "var(--gold-pale)" }}
+                    >
+                      <span className="text-xl sm:text-2xl leading-none" aria-hidden>🪑</span>
+                      <span className="text-lg sm:text-xl font-black tracking-wide truncate">{table}</span>
+                    </div>
+                  )}
+
                   {/* Card Header */}
                   <div className={`flex items-center justify-between p-3 sm:p-4 border-b border-[var(--border-warm)] ${sc.bg}/45`}>
                     <div className="flex items-center gap-2">
@@ -310,8 +386,13 @@ export default function ServingPage() {
                         #{String(token.tokenNumber).padStart(3, "0")}
                       </span>
                       <span className={`text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border ${sc.bg} ${sc.text} ${sc.border}`}>
-                        {STATUS_LABELS[token.status] || token.status}
+                        {table && token.status === "ready" ? "Ready to Serve" : STATUS_LABELS[token.status] || token.status}
                       </span>
+                      {usesTables && !table && (
+                        <span className="text-[9px] sm:text-[10px] font-semibold px-1.5 py-0.5 rounded-full border border-[var(--border-warm)] text-[var(--muted-warm)] bg-white">
+                          Counter
+                        </span>
+                      )}
                     </div>
                     <ElapsedTimer startTime={token.createdAt} />
                   </div>
@@ -390,6 +471,7 @@ export default function ServingPage() {
               );
             })}
           </div>
+          </>
         )}
       </main>
 

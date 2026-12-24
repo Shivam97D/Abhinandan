@@ -9,6 +9,7 @@ import {
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useStaffShop } from "@/lib/shopClient";
 
 const MAROON = "#4A1414";
 const AMBER  = "#E8920A";
@@ -34,6 +35,7 @@ const EMPTY: AnalyticsData = {
 
 export default function ReportsPage() {
   useSessionGuard();
+  const shop = useStaffShop();
   const [period, setPeriod] = useState<Period>("Week");
   const [data, setData] = useState<AnalyticsData>(EMPTY);
   const [loading, setLoading] = useState(true);
@@ -62,7 +64,8 @@ export default function ReportsPage() {
   }));
 
   const shareReport = () => {
-    const text = `*Nyahari ${period} Report*\n\n💰 Revenue: ₹${data.totalRevenue.toLocaleString("en-IN")}\n📦 Orders: ${data.orderCount}\n📊 Avg Order: ₹${data.avgOrder}\n🏆 Top Item: ${data.topItems[0]?.name ?? "—"}\n\n_via Nyahari App_`;
+    const shopName = shop?.name || "Shop";
+    const text = `*${shopName} ${period} Report*\n\n💰 Revenue: ₹${data.totalRevenue.toLocaleString("en-IN")}\n📦 Orders: ${data.orderCount}\n📊 Avg Order: ₹${data.avgOrder}\n🏆 Top Item: ${data.topItems[0]?.name ?? "—"}\n\n_via ${shopName} App_`;
     if (navigator.share) navigator.share({ text });
     else navigator.clipboard.writeText(text);
   };

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { supabaseAdmin } from "@/lib/supabase";
 import { IS_DEMO_SHOP } from "@/lib/demoShop";
 
-export async function POST(req: NextRequest) {
+export const POST = withShop("staff", async (req: NextRequest, _ctx, shop) => {
   // A public demo must not let anonymous visitors host files on our storage.
   if (IS_DEMO_SHOP) {
     return NextResponse.json({ error: "Photo upload is turned off in the demo shop — you can still add the item without a photo." }, { status: 403 });
@@ -31,7 +32,8 @@ export async function POST(req: NextRequest) {
     await supabaseAdmin.storage.createBucket("menu-images", { public: true }).catch(() => {});
 
     const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-    const filename = `menu/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+    // One folder per shop keeps every shop's photos apart in the shared bucket.
+    const filename = `menu/${shop.slug}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
     const { error: uploadError } = await supabaseAdmin.storage
       .from("menu-images")
@@ -48,4 +50,4 @@ export async function POST(req: NextRequest) {
     console.error("[POST /api/menu/upload]", e);
     return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
-}
+});

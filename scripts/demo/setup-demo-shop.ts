@@ -28,7 +28,15 @@ async function ensureSchema() {
       `SELECT 1 FROM information_schema.tables WHERE table_schema = 'demo' AND table_name = 'MenuItem'`,
     );
     if (rows.length) {
-      console.log("• demo schema already has tables — skipping DDL");
+      // Existing demo: add whatever the app has gained since (never drops anything).
+      const { directPool, syncSchema } = await import("../shops/lib");
+      const pool = directPool();
+      try {
+        const { sql } = await syncSchema(pool, "demo", true);
+        console.log(sql ? "• demo schema brought up to date" : "• demo schema already up to date");
+      } finally {
+        await pool.end().catch(() => {});
+      }
       return;
     }
     const ddl = fs.readFileSync(path.join(process.cwd(), "scripts/demo/schema.sql"), "utf8");

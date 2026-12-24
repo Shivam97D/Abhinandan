@@ -7,7 +7,8 @@ import { Share2, Loader2, Flame, Sparkles, CheckCircle2, Check, Clock } from "lu
 import { Logo, TeaCupIcon } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import QRCode from "react-qr-code";
-import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { DEFAULT_SHOP_SLUG, IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { readCustomerParams, shopQuery, type ShopInfo } from "@/lib/shopClient";
 
 
 // ─── Live clock hook ──────────────────────────────────────────────────────────
@@ -64,9 +65,23 @@ type TokenData = {
     total: number;
     paymentMethod: string | null;
     createdAt?: string;
+    /** Dine-in table this order is served to (null = counter / takeaway). */
+    tableLabel?: string | null;
     items: OrderItem[];
   };
 };
+
+/** The shop details this page prints (from /api/settings?shop=). */
+type ShopDetails = {
+  shopName: string;
+  location: string;
+  website: string;
+  upiId: string;
+  upiMerchantName: string;
+};
+
+// ShopSettings.shopName's database default: a shop that never set its name.
+const UNSET_SHOP_NAME = "Abhinandan Tea & Snacks Centre";
 
 // ─── In-app browser detection ────────────────────────────────────────────────
 // Custom URL schemes (tez://, phonepe://, paytmmp://, upi://) are frequently
@@ -141,7 +156,7 @@ const STATUS_CFG: Record<string, StatusCfg> = {
     label: "Served",
     banner: "border-gray-300 bg-gray-50 text-gray-600",
     heroTitle: "Order Served!",
-    heroDesc: "Enjoy your food. Thank you for ordering from Nyahari! 🙏",
+    heroDesc: "Enjoy your food. Thank you for ordering! 🙏",
     heroBg: "bg-gray-50",
     heroIconEl: <div className="w-20 h-20 rounded-full bg-gray-100 grid place-items-center"><Check size={40} className="text-gray-500" /></div>,
   },
@@ -162,15 +177,19 @@ function billRef(orderId: string) {
 
 // ─── The Bill Card (shared by page and print) ─────────────────────────────────
 function BillCard({
-  tokenNumber, tokenData, currentStatus, isCounter, isServed,
+  tokenNumber, tokenData, currentStatus, isCounter, isServed, shopName, footerLine,
 }: {
   tokenNumber: string;
   tokenData: TokenData | null;
   currentStatus: string;
   isCounter: boolean;
   isServed: boolean;
+  shopName: string;
+  footerLine: string;
 }) {
   const cfg = STATUS_CFG[currentStatus] || STATUS_CFG.pending;
+  const tableLabel = tokenData?.order.tableLabel || null;
+  const statusLabel = currentStatus === "ready" && tableLabel ? "Ready to Serve 🎉" : cfg.label;
   const items = tokenData?.order.items || [];
   const total = tokenData?.order.total || 0;
   const orderId = tokenData?.order.id || "";
@@ -201,7 +220,12 @@ function BillCard({
           <p className="text-[10px] uppercase tracking-widest font-bold text-white/70 leading-none mb-0.5">
             {isCounter ? "Pay at Counter" : "Show to Counter Staff"}
           </p>
-          <p className="text-white text-xs font-semibold">Nyahari Snacks Centre</p>
+          <p className="text-white text-xs font-semibold">{shopName || "\u00A0"}</p>
+          {tableLabel && (
+            <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-0.5 text-white text-sm font-bold">
+              🪑 {tableLabel}
+            </p>
+          )}
         </div>
         <div className="text-right">
           {/* Live ticking clock — proves bill is live, not a screenshot */}
@@ -273,7 +297,7 @@ function BillCard({
           <p className="text-xs font-bold">{pay.label}</p>
           <div className={`flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded-full border ${cfg.banner}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-            {cfg.label}
+            {statusLabel}
           </div>
         </div>
       </div>
@@ -281,8 +305,10 @@ function BillCard({
       {/* ── Footer ── */}
       <div className="px-4 pb-4 pt-1 text-center">
         <div className="border-t border-dashed border-[#E8D5C4] pt-3">
-          <p className="text-[10px] text-[#9C7A6A]">Thank you for visiting Nyahari! 🙏</p>
-          <p className="text-[9px] text-[#C4A882] mt-0.5">Pune, Maharashtra · nyahari.in</p>
+          <p className="text-[10px] text-[#9C7A6A]">
+            {shopName ? `Thank you for visiting ${shopName}! 🙏` : "Thank you for visiting! 🙏"}
+          </p>
+          {footerLine && <p className="text-[9px] text-[#C4A882] mt-0.5">{footerLine}</p>}
         </div>
       </div>
     </div>
@@ -292,6 +318,9 @@ function BillCard({
 // ─── Main content ─────────────────────────────────────────────────────────────
 function TokenContent() {
   const searchParams = useSearchParams();
+  // Which shop this order belongs to (?shop=, default: the original shop) and
+  // the table QR it came from (?table=, carried back to the menu link).
+  const { shop, table } = readCustomerParams(searchParams.toString());
   const tokenNumber = searchParams.get("token") || "—";
   const orderId     = searchParams.get("orderId") || "";
   const method      = searchParams.get("method") || "upi";
@@ -314,21 +343,32 @@ function TokenContent() {
     }
   };
 
-  // UPI configuration loader
-  const [upiSettings, setUpiSettings] = useState<{ upiId: string; upiMerchantName: string } | null>(null);
+  // Shop details + UPI configuration loader (this shop's settings)
+  const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
+  const [upiSettings, setUpiSettings] = useState<ShopDetails | null>(null);
   useEffect(() => {
-    fetch("/api/settings")
+    fetch(`/api/settings${shopQuery(shop)}`)
       .then((r) => r.json())
       .then((d) => {
+        if (d.shop) setShopInfo(d.shop as ShopInfo);
         if (d.settings) {
           setUpiSettings({
+            shopName: d.settings.shopName || "",
+            location: d.settings.location || "",
+            website: d.settings.website || "",
             upiId: d.settings.upiId || "",
-            upiMerchantName: d.settings.upiMerchantName || "Nyahari Snacks",
+            upiMerchantName: d.settings.upiMerchantName || "",
           });
         }
       })
       .catch(() => {});
-  }, []);
+  }, [shop]);
+
+  // The shop's own name (Settings), else its registered name.
+  const settingsName = upiSettings?.shopName && upiSettings.shopName !== UNSET_SHOP_NAME ? upiSettings.shopName : "";
+  const shopName = settingsName || shopInfo?.name || "";
+  const shopWebsite = upiSettings ? upiSettings.website || (shop === DEFAULT_SHOP_SLUG ? "nyahari.in" : "") : "";
+  const footerLine = [upiSettings?.location || "", shopWebsite].filter(Boolean).join(" · ");
 
   // Loud repeating ringtone engine for Ready stage
   const [isRinging, setIsRinging] = useState(false);
@@ -393,19 +433,19 @@ function TokenContent() {
 
   useEffect(() => {
     if (!tokenNumber || tokenNumber === "—") { setLoading(false); return; }
-    fetch(`/api/tokens/by-number/${tokenNumber}`)
+    fetch(`/api/tokens/by-number/${encodeURIComponent(tokenNumber)}${shopQuery(shop)}`)
       .then((r) => r.json())
       .then((d) => { if (d.token) { setTokenData(d.token); setStatus(d.token.status); } })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [tokenNumber]);
+  }, [tokenNumber, shop]);
 
   // Realtime status updates
   useEffect(() => {
     if (!tokenData?.id) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("tokens"))
+      .channel(rt("tokens", shop))
       .on("broadcast", { event: "token_update" }, ({ payload }) => {
         if (payload.tokenId === tokenData.id) {
           setStatus((prev) => {
@@ -423,7 +463,7 @@ function TokenContent() {
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [tokenData?.id, ringInterval]); // Include ringInterval to avoid stale closures in broadcast listener
+  }, [tokenData?.id, ringInterval, shop]); // Include ringInterval to avoid stale closures in broadcast listener
 
   // Automatically silence/stop ringing if state transitions to served
   useEffect(() => {
@@ -440,8 +480,10 @@ function TokenContent() {
   // Dynamic override for customer paying via UPI awaiting verification
   const isUpiAwaiting = (method === "upi" || tokenData?.order.paymentMethod === "upi") && currentStatus === "awaiting_payment";
   
+  const tableLabel = tokenData?.order.tableLabel || null;
+
   const baseCfg = STATUS_CFG[currentStatus] || STATUS_CFG.pending;
-  const cfg = isUpiAwaiting ? {
+  const statusCfg: StatusCfg = isUpiAwaiting ? {
     dot: "bg-blue-400 animate-pulse",
     label: "Awaiting Confirmation",
     banner: "border-blue-300 bg-blue-50 text-blue-700",
@@ -452,13 +494,27 @@ function TokenContent() {
     heroBg: "bg-blue-50/50",
     heroIconEl: <div className="w-20 h-20 rounded-full bg-blue-100 grid place-items-center"><span className="text-4xl">📱</span></div>,
   } : baseCfg;
+  // Shop name in the "served" thank-you; table orders are brought to the table.
+  const cfg: StatusCfg =
+    !isUpiAwaiting && currentStatus === "ready" && tableLabel
+      ? {
+          ...statusCfg,
+          label: "Ready to Serve 🎉",
+          heroTitle: "Ready — Coming to Your Table! 🎉",
+          heroDesc: `Your order is ready and will be served at ${tableLabel} shortly.`,
+        }
+      : !isUpiAwaiting && currentStatus === "served" && shopName
+        ? { ...statusCfg, heroDesc: `Enjoy your food. Thank you for ordering from ${shopName}! 🙏` }
+        : statusCfg;
 
-  const merchantUpi = upiSettings?.upiId || "abhinandan@upi";
-  const merchantName = upiSettings?.upiMerchantName || "Nyahari Snacks";
+  // Only ever the shop's own UPI id: no id set yet → no pay links at all.
+  const merchantUpi = upiSettings?.upiId || "";
+  const upiReady = !!merchantUpi;
+  const merchantName = upiSettings?.upiMerchantName || shopName || "Shop";
 
   // App-specific UPI deep links
   const totalAmount = tokenData?.order.total || 0;
-  const tn = encodeURIComponent(`Token #${tokenNumber} Nyahari`);
+  const tn = encodeURIComponent(`Token #${tokenNumber}${shopName ? ` ${shopName}` : ""}`.slice(0, 50));
   const pa = encodeURIComponent(merchantUpi);
   const pn = encodeURIComponent(merchantName);
 
@@ -480,7 +536,7 @@ function TokenContent() {
   };
 
   const handleShare = async () => {
-    const text = `My order token #${tokenNumber} at Nyahari Snacks Centre`;
+    const text = shopName ? `My order token #${tokenNumber} at ${shopName}` : `My order token #${tokenNumber}`;
     setSharing(true);
     try {
       const items = tokenData?.order.items || [];
@@ -510,11 +566,16 @@ function TokenContent() {
       // Shop name
       ctx.fillStyle = "rgba(255,255,255,0.9)";
       ctx.font = "bold 13px sans-serif"; ctx.textAlign = "left";
-      ctx.fillText("NYAHARI SNACKS CENTRE", 32, 36);
+      ctx.fillText(shopName.toUpperCase(), 32, 36);
       ctx.fillStyle = "rgba(255,255,255,0.55)";
       ctx.font = "11px sans-serif";
       ctx.fillText(isCounter ? "Pay at Counter" : "Show to Counter Staff", 32, 56);
-      ctx.fillText("Pune, Maharashtra", 32, 74);
+      if (upiSettings?.location) ctx.fillText(upiSettings.location, 32, 74);
+      if (tableLabel) {
+        ctx.fillStyle = "white";
+        ctx.font = "bold 18px sans-serif";
+        ctx.fillText(`🪑 ${tableLabel}`, 32, 106);
+      }
 
       // Token number
       ctx.fillStyle = "white"; ctx.textAlign = "right";
@@ -593,7 +654,7 @@ function TokenContent() {
       ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke();
       ctx.setLineDash([]); y += 16;
       ctx.fillStyle = "#9C7A6A"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
-      ctx.fillText("Thank you for visiting! 🙏  |  nyahari.in", W / 2, y + 16);
+      ctx.fillText(`Thank you for visiting! 🙏${shopWebsite ? `  |  ${shopWebsite}` : ""}`, W / 2, y + 16);
 
       canvas.toBlob(async (blob) => {
         if (!blob) throw new Error("blob fail");
@@ -635,7 +696,7 @@ function TokenContent() {
         className="heritage-texture border-b border-white/10 px-4 py-3 flex items-center justify-between"
         style={{ background: "var(--maroon-deep)" }}
       >
-        <Logo variant="light" size={22} />
+        <Logo variant="light" size={22} shop={shopInfo} />
         <span className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border ${cfg.banner}`}>
           {statusIcon(currentStatus)}
           {cfg.label}
@@ -666,6 +727,14 @@ function TokenContent() {
             {cfg.label}
           </div>
         )}
+        {/* Dine-in: the table this order is served to */}
+        {!loading && tableLabel && (
+          <div className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border-2 border-[var(--amber-brand)] text-[var(--maroon-deep)] shadow-sm">
+            <span className="text-xl leading-none" aria-hidden>🪑</span>
+            <span className="font-bold text-base">{tableLabel}</span>
+            <span className="text-[11px] font-semibold text-[var(--muted-warm)]">· served to your table</span>
+          </div>
+        )}
       </div>
 
       <div className="px-4 py-5 flex flex-col items-center gap-5">
@@ -691,8 +760,17 @@ function TokenContent() {
           </div>
         )}
 
+        {/* No UPI id set up for this shop yet: pay at the counter instead. */}
+        {!IS_DEMO_SHOP && isUpiAwaiting && tokenData && upiSettings && !upiReady && (
+          <div className="w-full max-w-sm bg-white border-2 border-[var(--amber-brand)]/40 rounded-2xl p-5 shadow-lg text-center">
+            <p className="text-[10px] font-bold text-[var(--muted-warm)] uppercase tracking-wide">Amount Due</p>
+            <p className="font-display text-3xl font-black text-[var(--maroon-deep)]">₹{tokenData.order.total}</p>
+            <p className="mt-2 text-sm text-[var(--ink)]">Please pay at the counter. Your token is confirmed as soon as the staff mark it paid.</p>
+          </div>
+        )}
+
         {/* Customer UPI Payment Scannable Card */}
-        {!IS_DEMO_SHOP && isUpiAwaiting && tokenData && (
+        {!IS_DEMO_SHOP && isUpiAwaiting && tokenData && upiReady && (
           <div className="w-full max-w-sm bg-white border-2 border-blue-500/30 rounded-2xl p-5 shadow-lg flex flex-col items-center gap-4 text-center">
             {/* Spinning loader payment confirming status */}
             <div className="flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-100 rounded-full text-blue-700 font-bold text-xs">
@@ -818,13 +896,15 @@ function TokenContent() {
             currentStatus={currentStatus}
             isCounter={isCounter}
             isServed={isServed}
+            shopName={shopName}
+            footerLine={footerLine}
           />
         )}
 
         {/* Action buttons */}
         <div className="flex flex-col gap-3 w-full max-w-sm">
           <Link
-            href="/order"
+            href={`/order${shopQuery(shop, { table })}`}
             className="flex items-center justify-center gap-2 h-12 rounded-xl font-bold text-sm text-white shadow-md hover:scale-[1.02] active:scale-95 transition-all"
             style={{ background: "linear-gradient(135deg, var(--success-brand) 0%, #145c30 100%)", boxShadow: "0 4px 14px rgba(26,107,58,0.25)" }}
           >

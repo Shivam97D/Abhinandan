@@ -11,6 +11,7 @@ import { useCartStore, useOrderStore } from "@/lib/store";
 import { getOrCreateSessionId } from "@/lib/session";
 import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
+import { shopQuery, useCustomerShop, useShopInfo } from "@/lib/shopClient";
 
 type MenuItemAPI = {
   id: string;
@@ -20,7 +21,19 @@ type MenuItemAPI = {
   section: string;
   available: boolean;
   imageUrl?: string;
+  /** Name in the shop's own language (e.g. Marathi), shown under `name`. */
+  localName?: string | null;
+  /** What comes with it, e.g. a thali's contents. */
+  description?: string | null;
 };
+
+/** The ?table= from a table QR, checked against the shop's tables. */
+type TableCheck =
+  | { state: "none" }        // no table QR: a counter / takeaway order
+  | { state: "checking" }
+  | { state: "active"; label: string }
+  | { state: "inactive" }    // unknown or switched-off table: a counter order
+  | { state: "unverified" }; // couldn't check (network): the server checks it
 
 type PastOrder = {
   id: string;
@@ -28,12 +41,18 @@ type PastOrder = {
   createdAt: string;
   paymentMethod: string | null;
   tokenNumber: number | null;
+  tableLabel?: string | null;
   token?: { status: string; id: string } | null;
   items: { qty: number; price: number; menuItem: { name: string } }[];
 };
 
 export default function OrderPage() {
   const router = useRouter();
+  // Which shop (?shop=) and table (?table=) this menu is for. Read once the
+  // page is in the browser; nothing is fetched before `ready`.
+  const { shop, table, ready } = useCustomerShop();
+  const shopInfo = useShopInfo(ready ? shop : null);
+  const [tableCheck, setTableCheck] = useState<TableCheck>({ state: "none" });
   const [mounted, setMounted] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItemAPI[]>([]);
   const [menuLoading, setMenuLoading] = useState(true);
@@ -51,8 +70,9 @@ export default function OrderPage() {
     const isSilent = silent === true;
     if (!isSilent) setMenuLoading(true);
     setMenuError(null);
-    fetch(`/api/menu?t=${Date.now()}`)
+    fetch(`/api/menu${shopQuery(shop, { t: Date.now() })}`)
       .then((r) => {
+        if (r.status === 404) throw new Error("This shop could not be found. Please scan the shop's QR code again.");
         if (!r.ok) throw new Error(`Server error ${r.status}`);
         return r.json();
       })
@@ -67,13 +87,14 @@ export default function OrderPage() {
   };
 
   useEffect(() => { setMounted(true); }, []);
-  // Load menu from DB
+  // Load menu from DB (this shop's menu, live-updated on its own channel)
   useEffect(() => {
+    if (!ready) return;
     loadMenu();
 
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("menu"))
+      .channel(rt("menu", shop))
       .on("broadcast", { event: "menu_update" }, () => {
         loadMenu(true); // Load silently in the background
       })
@@ -82,7 +103,43 @@ export default function OrderPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, shop]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Table QR: confirm the table exists and is taking orders in this shop.
+  const checkTable = (tableId: string) => {
+    setTableCheck({ state: "checking" });
+    fetch(`/api/tables/${encodeURIComponent(tableId)}${shopQuery(shop)}`, { cache: "no-store" })
+      .then(async (r) => {
+        if (r.status === 404) return setTableCheck({ state: "inactive" });
+        if (!r.ok) throw new Error(`Server error ${r.status}`);
+        const d = await r.json();
+        if (d.table?.active && d.table.label) setTableCheck({ state: "active", label: String(d.table.label) });
+        else setTableCheck({ state: "inactive" });
+      })
+      .catch(() => setTableCheck({ state: "unverified" }));
+  };
+
+  useEffect(() => {
+    if (!ready) return;
+    if (table) checkTable(table);
+    else setTableCheck({ state: "none" });
+  }, [ready, shop, table]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The cart is kept per device, not per shop: drop anything that isn't on this
+  // shop's menu (e.g. left over from another shop's QR), so totals stay right.
+  useEffect(() => {
+    if (!menuItems.length) return;
+    const ids = new Set(menuItems.map((m) => m.id));
+    const current = useCartStore.getState().cart;
+    if (Object.keys(current).some((id) => !ids.has(id))) {
+      useCartStore.setState({
+        cart: Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id))),
+      });
+    }
+  }, [menuItems]);
+
+  /** Table sent with the order: only when the QR's table wasn't rejected. */
+  const orderTableId = table && tableCheck.state !== "inactive" ? table : undefined;
 
   // Dynamic categories from DB
   const CATS = useMemo(() => {
@@ -100,7 +157,7 @@ export default function OrderPage() {
 
   const popular = useMemo(() => menuItems.filter((m) => m.available).slice(0, 4), [menuItems]);
 
-  const cartItems = getItems(menuItems);
+  const cartItems = getItems(menuItems).filter((i) => typeof i.name === "string");
   const total = getTotal(menuItems);
   const count = getCount();
 
@@ -109,7 +166,7 @@ export default function OrderPage() {
     if (!sid) return;
     setHistoryLoading(true);
     try {
-      const res = await fetch(`/api/orders/session/${sid}`);
+      const res = await fetch(`/api/orders/session/${encodeURIComponent(sid)}${shopQuery(shop)}`);
       const data = await res.json();
       setPastOrders(data.orders || []);
     } catch {}
@@ -121,25 +178,41 @@ export default function OrderPage() {
     loadHistory();
   };
 
+  /** Create the order for this shop (and table, from a table QR). */
+  const postOrder = async (paymentMethod: "counter_pending" | "upi") => {
+    const res = await fetch(`/api/orders${shopQuery(shop)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: cartItems.map((i) => ({ id: i.id, qty: i.qty, price: i.price })),
+        source: "customer",
+        paymentMethod,
+        mobile: mobile || undefined,
+        sessionId: getOrCreateSessionId(),
+        tableId: orderTableId,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.order) {
+      // A table switched off since the page loaded: re-check it, so the next
+      // try goes through as a counter order and the banner says why.
+      if (res.status === 400 && orderTableId) checkTable(orderTableId);
+      throw new Error(
+        res.status === 400 && typeof data.error === "string" ? data.error : "Failed to place order. Please try again."
+      );
+    }
+    return data.order as { id: string; tokenNumber: number; tokenId?: string };
+  };
+
+  const tokenPageUrl = (tokenNumber: number, orderId: string, method: "counter" | "upi") =>
+    `/order/token${shopQuery(shop, { token: tokenNumber, orderId, method, table })}`;
+
   // Place order — counter pay path: create order immediately, redirect to token page
   const placeCounterOrder = async () => {
     if (!cartItems.length) return;
     setStep("placing");
-    const sid = getOrCreateSessionId();
     try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: cartItems.map((i) => ({ id: i.id, qty: i.qty, price: i.price })),
-          source: "customer",
-          paymentMethod: "counter_pending",
-          mobile: mobile || undefined,
-          sessionId: sid,
-        }),
-      });
-      const data = await res.json();
-      const { tokenNumber, tokenId, id: orderId } = data.order;
+      const { tokenNumber, tokenId, id: orderId } = await postOrder("counter_pending");
       setOrder({
         tokenNumber,
         tokenId: tokenId || "",
@@ -150,10 +223,10 @@ export default function OrderPage() {
         status: "awaiting_payment",
       });
       clearCart();
-      router.push(`/order/token?token=${tokenNumber}&orderId=${orderId}&method=counter`);
-    } catch {
+      router.push(tokenPageUrl(tokenNumber, orderId, "counter"));
+    } catch (e) {
       setStep("review");
-      alert("Failed to place order. Please try again.");
+      alert(e instanceof Error ? e.message : "Failed to place order. Please try again.");
     }
   };
 
@@ -161,21 +234,8 @@ export default function OrderPage() {
   const placeUPIOrder = async () => {
     if (!cartItems.length) return;
     setStep("placing");
-    const sid = getOrCreateSessionId();
     try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: cartItems.map((i) => ({ id: i.id, qty: i.qty, price: i.price })),
-          source: "customer",
-          paymentMethod: "upi",
-          mobile: mobile || undefined,
-          sessionId: sid,
-        }),
-      });
-      const data = await res.json();
-      const { tokenNumber, tokenId, id: orderId } = data.order;
+      const { tokenNumber, tokenId, id: orderId } = await postOrder("upi");
       setOrder({
         tokenNumber,
         tokenId: tokenId || "",
@@ -186,12 +246,28 @@ export default function OrderPage() {
         status: "pending",
       });
       clearCart();
-      router.push(`/order/token?token=${tokenNumber}&orderId=${orderId}&method=upi`);
-    } catch {
+      router.push(tokenPageUrl(tokenNumber, orderId, "upi"));
+    } catch (e) {
       setStep("review");
-      alert("Failed to place order. Please try again.");
+      alert(e instanceof Error ? e.message : "Failed to place order. Please try again.");
     }
   };
+
+  // Table banner (in the page flow, under the header — never floating)
+  const tableBanner =
+    tableCheck.state === "active" ? (
+      <div className="mx-4 mt-3 rounded-xl border border-[var(--amber-brand)]/40 bg-[var(--gold-pale)]/60 px-4 py-3 flex items-center gap-3">
+        <span className="text-2xl leading-none" aria-hidden>🪑</span>
+        <div className="min-w-0">
+          <p className="font-bold text-[var(--maroon-deep)] text-sm leading-tight truncate">{tableCheck.label}</p>
+          <p className="text-xs text-[var(--muted-warm)] leading-snug">Your order will be served to this table</p>
+        </div>
+      </div>
+    ) : tableCheck.state === "inactive" ? (
+      <div className="mx-4 mt-3 rounded-xl border border-yellow-200 bg-yellow-50 px-4 py-2.5 text-xs text-[#A16207] leading-snug">
+        ⚠️ This table QR is not active — your order will be a counter order.
+      </div>
+    ) : null;
 
   // ── Placing (loading) screen
   if (step === "placing") {
@@ -211,8 +287,10 @@ export default function OrderPage() {
           <button onClick={() => setStep("menu")} className="text-[var(--brown)] text-sm hover:underline flex items-center gap-1">
             ← Menu
           </button>
-          <Logo size={22} />
+          <Logo size={22} shop={shopInfo} />
         </header>
+
+        {tableBanner}
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4 pb-[30vh] scrollbar-none">
           <h2 className="font-display text-2xl text-[var(--maroon-deep)]">Review Order</h2>
@@ -259,7 +337,8 @@ export default function OrderPage() {
           <div className="space-y-3 pt-2">
             <p className="text-xs font-semibold text-[var(--muted-warm)] uppercase tracking-wide">How would you like to pay?</p>
 
-            {/* UPI Pay */}
+            {/* UPI Pay — only once the shop has set up its own UPI id */}
+            {shopInfo?.upiReady && (
             <button
               onClick={placeUPIOrder}
               disabled={!cartItems.length}
@@ -276,6 +355,7 @@ export default function OrderPage() {
               </span>
               <span className="opacity-80 text-sm">₹{total} →</span>
             </button>
+            )}
 
             {/* Counter Pay */}
             <button
@@ -309,7 +389,7 @@ export default function OrderPage() {
     <div className="min-h-screen bg-[var(--gold-bg)] max-w-lg mx-auto relative pb-28">
       {/* Header */}
       <header className="sticky top-0 z-20 bg-[var(--gold-bg)]/95 backdrop-blur border-b border-[var(--border-warm)] px-4 py-3 flex items-center justify-between">
-        <Logo size={24} />
+        <Logo size={24} shop={shopInfo} />
         <div className="flex items-center gap-2">
           <DemoHeaderChip />
           <button
@@ -329,6 +409,8 @@ export default function OrderPage() {
           </button>
         </div>
       </header>
+
+      {tableBanner}
 
       {/* Popular strip */}
       {popular.length > 0 && (
@@ -444,6 +526,17 @@ export default function OrderPage() {
                 {/* Text */}
                 <div className="p-2.5">
                   <p className="font-bold text-[var(--maroon-deep)] text-sm leading-snug line-clamp-2">{item.name}</p>
+                  {item.localName && (
+                    <p
+                      className="text-xs text-[var(--brown)] leading-normal line-clamp-1"
+                      style={{ fontFamily: "var(--font-deva, serif)" }}
+                    >
+                      {item.localName}
+                    </p>
+                  )}
+                  {item.description && (
+                    <p className="text-[11px] text-[var(--muted-warm)] leading-snug line-clamp-2 mt-1">{item.description}</p>
+                  )}
                   <p className="text-[var(--amber-brand)] font-bold text-sm mt-1">₹{item.price}</p>
                 </div>
               </div>
@@ -508,7 +601,12 @@ export default function OrderPage() {
                     : tokenStatus === "preparing" ? "bg-red-100 text-red-700"
                     : "bg-[var(--gold-pale)] text-[var(--pending-brand)]";
                   const billUrl = order.tokenNumber
-                    ? `/order/token?token=${order.tokenNumber}&orderId=${order.id}&method=${order.paymentMethod === 'counter_pending' ? 'counter' : 'upi'}`
+                    ? `/order/token${shopQuery(shop, {
+                        token: order.tokenNumber,
+                        orderId: order.id,
+                        method: order.paymentMethod === "counter_pending" || !order.paymentMethod ? "counter" : "upi",
+                        table,
+                      })}`
                     : null;
                   return (
                     <button
@@ -533,6 +631,7 @@ export default function OrderPage() {
                         {new Date(order.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
                         {" · "}
                         {new Date(order.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}
+                        {order.tableLabel && <>{" · 🪑 "}{order.tableLabel}</>}
                       </p>
                       {/* Itemized */}
                       <div className="space-y-0.5 border-t border-[var(--border-warm)] pt-1.5">

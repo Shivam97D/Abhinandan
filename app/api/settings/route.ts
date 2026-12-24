@@ -1,28 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
 import { IS_DEMO_SHOP } from "@/lib/demoShop";
+import { publicShop } from "@/lib/shopContext";
 
 export const dynamic = "force-dynamic";
 
 const SETTINGS_ID = "default";
 
 // GET — return singleton settings row (upsert default if missing)
-export async function GET() {
+export const GET = withShop("public", async (_req, _ctx, shop) => {
   try {
     const settings = await prisma.shopSettings.upsert({
       where: { id: SETTINGS_ID },
       update: {},
       create: { id: SETTINGS_ID },
     });
-    return NextResponse.json({ settings });
+    return NextResponse.json({ settings, shop: publicShop(shop) });
   } catch (e) {
     console.error("[GET /api/settings]", e);
     return NextResponse.json({ error: "Failed to fetch settings" }, { status: 500 });
   }
-}
+});
 
 // PUT — update settings
-export async function PUT(req: NextRequest) {
+export const PUT = withShop("staff", async (req: NextRequest) => {
   try {
     const body = await req.json();
 
@@ -67,4 +69,4 @@ export async function PUT(req: NextRequest) {
     console.error("[PUT /api/settings]", e);
     return NextResponse.json({ error: "Failed to save settings" }, { status: 500 });
   }
-}
+});

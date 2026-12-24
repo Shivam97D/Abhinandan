@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/utils/supabase/server";
-import { authRole, belongsToThisShop } from "@/lib/demoShop";
+import { authRole, belongsToThisShop, isPlatformAdmin } from "@/lib/demoShop";
+import { publicShop } from "@/lib/shopContext";
+import { listShops } from "@/lib/shops";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = withShop("public", async (_req, _ctx, shop) => {
   try {
     const supabase = createClient();
     // getSession() reads the token locally (no network refresh / rotation), so
@@ -20,6 +23,14 @@ export async function GET() {
     if (!authUser) {
       return NextResponse.json({ user: null });
     }
+
+    // Which shop this console is for (+ every shop, for the platform admin's switcher).
+    const admin = isPlatformAdmin(authUser);
+    const shopInfo = {
+      shop: publicShop(shop),
+      isPlatformAdmin: admin,
+      ...(admin ? { shops: (await listShops()).filter((s) => s.active).map(publicShop) } : {}),
+    };
 
     const user = await prisma.user.findFirst({
       where: { supabaseId: authUser.id },
@@ -37,6 +48,7 @@ export async function GET() {
           phone: null,
           supabaseId: authUser.id,
         },
+        ...shopInfo,
       });
     }
 
@@ -44,9 +56,9 @@ export async function GET() {
     // stored at login (localStorage) against `user.sessionToken` below. The server
     // just reports the current DB token — it never force-logs-out here, so a
     // missing/transient cookie can no longer cause a false logout.
-    return NextResponse.json({ user });
+    return NextResponse.json({ user, ...shopInfo });
   } catch (e) {
     console.error("[GET /api/users/me]", e);
     return NextResponse.json({ user: null });
   }
-}
+});

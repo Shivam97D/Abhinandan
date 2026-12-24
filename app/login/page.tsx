@@ -3,13 +3,14 @@
 import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff, LayoutDashboard, UtensilsCrossed, ChefHat, Smartphone, ArrowRight } from "lucide-react";
+import { Eye, EyeOff, LayoutDashboard, UtensilsCrossed, ChefHat, Smartphone, ArrowRight, Armchair } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import {
   IS_DEMO_SHOP,
   DEMO_ACCOUNTS,
   DEMO_PASSWORD,
+  DEMO_TABLE_ID,
   authRole,
   belongsToThisShop,
   loginEmail,
@@ -32,6 +33,91 @@ const ROLE_ROUTES: Record<string, string> = {
   snacks_staff:    "/counter",
 };
 
+/**
+ * The demo shop's roles as one-tap cards. On the demo deployment a tap signs in
+ * right here (`onPick`); on the live deployment (`demoUrl`) each card opens the
+ * demo already signed in as that role (/login?as=…), or its customer menu.
+ */
+function DemoAccountCards({
+  onPick,
+  loading = false,
+  busy = null,
+  demoUrl = "",
+}: {
+  onPick?: (acc: DemoAccount) => void;
+  loading?: boolean;
+  busy?: string | null;
+  demoUrl?: string;
+}) {
+  const cardClass =
+    "w-full flex items-center gap-3 rounded-xl border border-[var(--border-warm)] bg-white px-3 py-2.5 text-left hover:border-[var(--amber-brand)] hover:shadow-sm transition-all disabled:opacity-60";
+  const customerClass =
+    "w-full flex items-center gap-3 rounded-xl border border-dashed border-[var(--amber-brand)] bg-[var(--amber-brand)]/5 px-3 py-2.5 text-left hover:bg-[var(--amber-brand)]/10 transition-all";
+
+  const staffBody = (acc: DemoAccount) => {
+    const Icon = DEMO_ICONS[acc.role];
+    return (
+      <>
+        <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--maroon-deep)] text-[var(--gold-pale)]">
+          <Icon size={17} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">{acc.title}</span>
+          <span className="block text-[11px] text-[var(--muted-warm)] leading-snug truncate">{acc.subtitle}</span>
+          <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">
+            {acc.username} · {DEMO_PASSWORD}
+          </span>
+        </span>
+        <span className="text-xs font-bold text-[var(--amber-brand)] shrink-0">
+          {busy === acc.username ? "…" : <ArrowRight size={16} />}
+        </span>
+      </>
+    );
+  };
+
+  const customers = [
+    { href: "/order", icon: Smartphone, title: "Customer", sub: "Scan-and-order menu, token & live status" },
+    { href: `/order?table=${DEMO_TABLE_ID}`, icon: Armchair, title: "Customer at Table 2", sub: "Table QR: the order is served to that table" },
+  ];
+
+  return (
+    <div className="space-y-2">
+      {DEMO_ACCOUNTS.map((acc) =>
+        demoUrl ? (
+          <a key={acc.username} href={`${demoUrl}/login?as=${acc.username}`} className={cardClass}>
+            {staffBody(acc)}
+          </a>
+        ) : (
+          <button key={acc.username} type="button" disabled={loading} onClick={() => onPick?.(acc)} className={cardClass}>
+            {staffBody(acc)}
+          </button>
+        ),
+      )}
+      {customers.map((c) => {
+        const Icon = c.icon;
+        const body = (
+          <>
+            <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--amber-brand)] text-[var(--maroon-deep)]">
+              <Icon size={17} />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">{c.title}</span>
+              <span className="block text-[11px] text-[var(--muted-warm)] leading-snug">{c.sub}</span>
+              <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">no login needed</span>
+            </span>
+            <ArrowRight size={16} className="text-[var(--amber-brand)] shrink-0" />
+          </>
+        );
+        return demoUrl ? (
+          <a key={c.title} href={`${demoUrl}${c.href}`} className={customerClass}>{body}</a>
+        ) : (
+          <Link key={c.title} href={c.href} className={customerClass}>{body}</Link>
+        );
+      })}
+    </div>
+  );
+}
+
 function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -49,6 +135,15 @@ function LoginForm() {
     if (!IS_DEMO_SHOP) return;
     fetch("/api/demo/ensure", { method: "POST" }).catch(() => {});
   }, []);
+
+  // Demo shop: /login?as=<owner|counter|kitchen> (the role cards on the live
+  // login page link here) fills that account in and signs straight in.
+  const asAccount = IS_DEMO_SHOP ? searchParams.get("as") : null;
+  useEffect(() => {
+    const acc = DEMO_ACCOUNTS.find((a) => a.username === asAccount);
+    if (acc) signInAsDemo(acc);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asAccount]);
 
   const signIn = async (user: string, pass: string) => {
     setLoading(true);
@@ -277,50 +372,7 @@ function LoginForm() {
               <p className="text-[11px] text-[var(--muted-warm)] mt-0.5 mb-3">
                 Tap a role to sign in. Password for every staff role: <b className="font-mono text-[var(--maroon-deep)]">{DEMO_PASSWORD}</b>
               </p>
-              <div className="space-y-2">
-                {DEMO_ACCOUNTS.map((acc) => {
-                  const Icon = DEMO_ICONS[acc.role];
-                  const busy = demoBusy === acc.username;
-                  return (
-                    <button
-                      key={acc.username}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => signInAsDemo(acc)}
-                      className="w-full flex items-center gap-3 rounded-xl border border-[var(--border-warm)] bg-white px-3 py-2.5 text-left hover:border-[var(--amber-brand)] hover:shadow-sm transition-all disabled:opacity-60"
-                    >
-                      <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--maroon-deep)] text-[var(--gold-pale)]">
-                        <Icon size={17} />
-                      </span>
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">{acc.title}</span>
-                        <span className="block text-[11px] text-[var(--muted-warm)] leading-snug truncate">{acc.subtitle}</span>
-                        <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">
-                          {acc.username} · {DEMO_PASSWORD}
-                        </span>
-                      </span>
-                      <span className="text-xs font-bold text-[var(--amber-brand)] shrink-0">
-                        {busy ? "…" : <ArrowRight size={16} />}
-                      </span>
-                    </button>
-                  );
-                })}
-
-                <Link
-                  href="/order"
-                  className="w-full flex items-center gap-3 rounded-xl border border-dashed border-[var(--amber-brand)] bg-[var(--amber-brand)]/5 px-3 py-2.5 text-left hover:bg-[var(--amber-brand)]/10 transition-all"
-                >
-                  <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center bg-[var(--amber-brand)] text-[var(--maroon-deep)]">
-                    <Smartphone size={17} />
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-bold text-[var(--maroon-deep)] leading-tight">Customer</span>
-                    <span className="block text-[11px] text-[var(--muted-warm)] leading-snug">Scan-and-order menu, token &amp; live status</span>
-                    <span className="block text-[11px] font-mono text-[var(--brown)] mt-0.5">no login needed</span>
-                  </span>
-                  <ArrowRight size={16} className="text-[var(--amber-brand)] shrink-0" />
-                </Link>
-              </div>
+              <DemoAccountCards loading={loading} busy={demoBusy} onPick={signInAsDemo} />
 
               <div className="mt-4 text-[11px] leading-relaxed text-[var(--muted-warm)] bg-white/70 border border-[var(--border-warm)] rounded-xl p-3">
                 <b className="text-[var(--ink)]">One shared shop.</b> Everyone who opens this demo uses the same sample shop, so an
@@ -347,27 +399,15 @@ function LoginForm() {
                 Customer? Tap here to order ↗
               </Link>
 
-              {/* ── Product demo entry: opens the separate, shared demo shop ── */}
+              {/* ── Product demo: every role, one tap away (opens the separate demo shop) ── */}
               {DEMO_SHOP_URL && (
                 <div className="mt-8 pt-6 border-t border-[var(--border-warm)]">
-                  <p className="text-center text-xs text-[var(--muted-warm)] mb-3">
-                    Just exploring? No account needed.
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--ink)]">Try the demo</p>
+                  <p className="text-[11px] text-[var(--muted-warm)] mt-0.5 mb-3">
+                    Just exploring? Tap a role: the sample shop opens already signed in. Password for every
+                    demo role: <b className="font-mono text-[var(--maroon-deep)]">{DEMO_PASSWORD}</b>. Nothing real is touched.
                   </p>
-                  <a
-                    href={`${DEMO_SHOP_URL}/login`}
-                    className="w-full h-12 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all"
-                    style={{
-                      background: "var(--maroon-deep)",
-                      color: "var(--gold-pale)",
-                      border: "1px solid var(--brown)",
-                      boxShadow: "0 4px 16px rgba(45,10,10,0.18)",
-                    }}
-                  >
-                    🎬 See the Full Demo
-                  </a>
-                  <p className="mt-2 text-center text-[11px] text-[var(--muted-warm)]">
-                    Opens a separate sample shop with ready-made logins for every role. Nothing real is touched.
-                  </p>
+                  <DemoAccountCards demoUrl={DEMO_SHOP_URL} />
                 </div>
               )}
             </>

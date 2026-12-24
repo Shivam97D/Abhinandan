@@ -6,6 +6,7 @@ import { Check, Wifi, Phone, Loader2 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { createClient } from "@/utils/supabase/client";
 import { rt } from "@/lib/demoShop";
+import { shopQuery, useCustomerShop, useShopInfo } from "@/lib/shopClient";
 
 function playSynthSound(type: string) {
   if (typeof window === "undefined") return;
@@ -54,6 +55,8 @@ type TokenData = {
     total: number;
     paymentMethod: string | null;
     mobile: string | null;
+    /** Dine-in table this order is served to (null = counter / takeaway). */
+    tableLabel?: string | null;
     items: { qty: number; price: number; menuItem: { name: string } }[];
   };
 };
@@ -111,12 +114,17 @@ function getStepState(step: TokenStatus, current: TokenStatus): "done" | "active
 
 export default function TokenTrackPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: tokenId } = use(params);
+  // The shop this token belongs to (?shop=, default: the original shop).
+  const { shop, table, ready } = useCustomerShop();
+  const shopInfo = useShopInfo(ready ? shop : null);
+  const menuHref = `/order${shopQuery(shop, { table })}`;
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
   const [status, setStatus] = useState<TokenStatus>("pending");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`/api/tokens/${tokenId}`)
+    if (!ready) return;
+    fetch(`/api/tokens/${encodeURIComponent(tokenId)}${shopQuery(shop)}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.token) {
@@ -126,13 +134,14 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [tokenId]);
+  }, [tokenId, ready, shop]);
 
-  // Realtime subscription
+  // Realtime subscription (this shop's channel)
   useEffect(() => {
+    if (!ready) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("tokens"))
+      .channel(rt("tokens", shop))
       .on("broadcast", { event: "token_update" }, ({ payload }) => {
         if (payload.tokenId === tokenId) {
           setStatus((prev) => {
@@ -146,9 +155,13 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [tokenId]);
+  }, [tokenId, ready, shop]);
 
-  const cfg = STATUS_CONFIG[status];
+  const tableLabel = tokenData?.order.tableLabel || null;
+  // Table orders are brought to the table, not picked up at the counter.
+  const cfg = status === "ready" && tableLabel
+    ? { ...STATUS_CONFIG.ready, label: "✅ Ready — coming to your table!" }
+    : STATUS_CONFIG[status];
 
   if (loading) {
     return (
@@ -166,7 +179,7 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
       <div className="min-h-screen bg-[var(--gold-bg)] grid place-items-center">
         <div className="text-center px-4">
           <p className="text-[var(--maroon-deep)] font-semibold">Token not found</p>
-          <Link href="/order" className="text-xs text-[var(--amber-brand)] mt-2 block hover:underline">
+          <Link href={menuHref} className="text-xs text-[var(--amber-brand)] mt-2 block hover:underline">
             ← Place a new order
           </Link>
         </div>
@@ -177,7 +190,7 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="min-h-screen bg-[var(--gold-bg)] max-w-lg mx-auto px-4 py-6">
       <header className="text-center mb-6">
-        <Logo size={22} />
+        <Logo size={22} shop={shopInfo} />
         <p className="text-xs text-[var(--muted-warm)] mt-1">Track Your Order</p>
       </header>
 
@@ -189,6 +202,13 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
           #{tokenData.tokenNumber}
         </p>
         <p className="text-xs text-[var(--muted-warm)] mt-3 uppercase tracking-widest">Token Number</p>
+        {tableLabel && (
+          <div className="mt-3">
+            <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[var(--gold-pale)] text-[var(--maroon-deep)] font-bold text-base">
+              <span aria-hidden>🪑</span> {tableLabel}
+            </span>
+          </div>
+        )}
         <div className={`mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold ${cfg.bg} ${cfg.text}`}>
           <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${cfg.pulse}`} />
           {cfg.label}
@@ -273,7 +293,7 @@ export default function TokenTrackPage({ params }: { params: Promise<{ id: strin
         </a>
       )}
 
-      <Link href="/order" className="block text-center text-xs text-[var(--muted-warm)] hover:text-[var(--brown)] transition-colors">
+      <Link href={menuHref} className="block text-center text-xs text-[var(--muted-warm)] hover:text-[var(--brown)] transition-colors">
         ← Order more items
       </Link>
     </div>

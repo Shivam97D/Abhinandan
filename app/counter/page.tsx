@@ -8,8 +8,9 @@ import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { usePrinter } from "@/hooks/usePrinter";
 import type { ReceiptData } from "@/lib/escpos";
-import { PRINT_BRIDGE_CHANNEL, type PrintJob } from "@/lib/printBridge";
-import { IS_DEMO_SHOP, rt } from "@/lib/demoShop";
+import { printBridgeChannel, type PrintJob } from "@/lib/printBridge";
+import { IS_DEMO_SHOP, DEFAULT_SHOP_SLUG, rt } from "@/lib/demoShop";
+import { useStaffShop, type ShopInfo } from "@/lib/shopClient";
 import { DemoHeaderChip } from "@/lib/demo/runtime";
 import QRCode from "react-qr-code";
 
@@ -86,6 +87,7 @@ type QueueOrder = {
   mobile: string | null;
   source?: string;
   status?: string; // order status — "cancelled" means auto-expired / unconfirmed
+  tableLabel?: string | null; // dine-in table (null = counter / takeaway)
   items: { qty: number; price: number; menuItem: { name: string; category: string } }[];
 };
 
@@ -106,13 +108,50 @@ type OrderNotification = {
   tokenNumber: number;
   total: number;
   status: string;
+  tableLabel?: string | null;
   timestamp: Date;
 };
 
 type DBMenuItem = {
   id: string; name: string; price: number; category: string;
   section: string; available: boolean; imageUrl: string | null;
+  localName?: string | null;
 };
+
+type DiningTable = { id: string; label: string; sortOrder: number; active: boolean };
+
+/** Shop details printed on bills (from /api/settings). */
+type ReceiptShop = {
+  shopName: string;
+  location: string;
+  upiMerchantName: string;
+  fssaiNumber: string;
+  gstNumber: string;
+};
+
+/** Escape owner/staff-entered text before writing it into the bill HTML. */
+const esc = (v: unknown) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Thermal printers only print plain ASCII reliably. */
+const isPrintable = (v: string | null | undefined): v is string => !!v && /^[\x20-\x7E]+$/.test(v);
+
+/** "Table 3" labels read as-is; other names ("Family Room") get a "Table:" prefix. */
+const tableText = (label: string) => (/^table\b/i.test(label) ? label : `Table: ${label}`);
+
+/** Compact chip for a dine-in order (brand colours). */
+function TableChip({ label, size = "sm" }: { label: string; size?: "sm" | "md" }) {
+  return (
+    <span
+      className={`shrink-0 inline-flex items-center gap-1 rounded-full font-bold bg-[var(--maroon-deep)] text-[var(--gold-pale)] ${
+        size === "md" ? "px-2.5 py-1 text-xs" : "px-2 py-0.5 text-[10px]"
+      }`}
+      title="Dine-in table"
+    >
+      🪑 {label}
+    </span>
+  );
+}
 
 const STATUS_LABELS: Record<TokenStatus, string> = {
   awaiting_payment: "Awaiting Payment",
@@ -180,18 +219,60 @@ export default function CounterPage() {
     if (saved !== null) setPrintReceipt(saved === "true");
   }, []);
 
-  // UPI settings fetched from DB settings
+  // The signed-in staff member's shop (null until /api/users/me loads).
+  const shop = useStaffShop();
+  const shopSlug = shop?.slug ?? null;
+  const shopRef = useRef<ShopInfo | null>(null);
+  shopRef.current = shop;
+
+  // UPI + bill details fetched from this shop's settings
   const [upiId, setUpiId] = useState("");
-  const [upiName, setUpiName] = useState("Nyahari Snacks");
+  const [receiptShop, setReceiptShop] = useState<ReceiptShop | null>(null);
+  const receiptShopRef = useRef<ReceiptShop | null>(null);
+  receiptShopRef.current = receiptShop;
   useEffect(() => {
     fetch("/api/settings")
       .then(r => r.json())
       .then(d => {
         if (d.settings?.upiId) setUpiId(d.settings.upiId);
-        if (d.settings?.upiMerchantName) setUpiName(d.settings.upiMerchantName);
+        if (d.settings) {
+          setReceiptShop({
+            shopName: d.settings.shopName || "",
+            location: d.settings.location || "",
+            upiMerchantName: d.settings.upiMerchantName || "",
+            fssaiNumber: d.settings.fssaiNumber || "",
+            gstNumber: d.settings.gstNumber || "",
+          });
+        }
       })
       .catch(() => {});
   }, []);
+  // Merchant name shown on the UPI QR: settings → shop name.
+  const shopTitle = receiptShop?.shopName || shop?.name || "";
+  const upiName = receiptShop?.upiMerchantName || shopTitle;
+  // Shown in the customer's UPI app as the payment note.
+  const upiNoteName = shop?.slug === DEFAULT_SHOP_SLUG ? "Nyahari" : shopTitle.slice(0, 40);
+  // The Print Station page for THIS shop's bridge channel.
+  const printConnectPath = `/print-connect${shopSlug ? `?shop=${encodeURIComponent(shopSlug)}` : ""}`;
+
+  // ── Dine-in tables: staff can bill an order to a table (hidden when none) ──
+  const [tables, setTables] = useState<DiningTable[]>([]);
+  const [tableId, setTableId] = useState("");
+  const loadTables = () => {
+    fetch("/api/tables", { cache: "no-store" })
+      .then(r => (r.ok ? r.json() : { tables: [] }))
+      .then(d => {
+        const list: DiningTable[] = Array.isArray(d.tables) ? d.tables : [];
+        const active = list
+          .filter(t => t.active)
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, undefined, { numeric: true }));
+        setTables(active);
+        setTableId(prev => (active.some(t => t.id === prev) ? prev : ""));
+      })
+      .catch(() => {});
+  };
+  useEffect(() => { loadTables(); }, []);
+  const selectedTable = tables.find(t => t.id === tableId) ?? null;
   const [orderPlaced, setOrderPlaced] = useState(false);
   const [issuedToken, setIssuedToken] = useState<number | null>(null);
   const [now, setNow] = useState<Date | null>(null);
@@ -222,10 +303,15 @@ export default function CounterPage() {
   // anyone is listening before handing a job off to it.
   const [bridgeOnline, setBridgeOnline] = useState(false);
   const [bridgeName, setBridgeName] = useState<string | null>(null);
+  // Read through a ref: doPrint also runs from realtime handlers created earlier.
+  const bridgeOnlineRef = useRef(false);
+  bridgeOnlineRef.current = bridgeOnline;
   const bridgeChannelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
   useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
-    const channel = supabase.channel(PRINT_BRIDGE_CHANNEL, {
+    // Each shop has its own bridge channel, so bills never print at another shop.
+    const channel = supabase.channel(printBridgeChannel(shopSlug), {
       config: { presence: { key: `pos-${Math.random().toString(36).slice(2)}` } },
     });
     channel
@@ -241,8 +327,13 @@ export default function CounterPage() {
       })
       .subscribe();
     bridgeChannelRef.current = channel;
-    return () => { supabase.removeChannel(channel); bridgeChannelRef.current = null; };
-  }, []);
+    return () => {
+      supabase.removeChannel(channel);
+      bridgeChannelRef.current = null;
+      setBridgeOnline(false);
+      setBridgeName(null);
+    };
+  }, [shopSlug]);
 
   useEffect(() => {
     setNow(new Date());
@@ -259,10 +350,14 @@ export default function CounterPage() {
 
   useEffect(() => {
     loadMenu();
+  }, []);
 
+  // Live menu updates — this shop's channel, once the shop is known.
+  useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("menu"))
+      .channel(rt("menu", shopSlug))
       .on("broadcast", { event: "menu_update" }, () => {
         loadMenu();
       })
@@ -271,7 +366,7 @@ export default function CounterPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [shopSlug]);
 
   useEffect(() => {
     fetch("/api/tokens")
@@ -312,9 +407,10 @@ export default function CounterPage() {
   }, []);
 
   useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("tokens"))
+      .channel(rt("tokens", shopSlug))
       .on("broadcast", { event: "order_status" }, ({ payload }) => {
         // An order was auto-expired (unconfirmed) or restored on another device.
         const { tokenId, orderStatus } = payload as { tokenId: string; orderStatus: string };
@@ -359,6 +455,7 @@ export default function CounterPage() {
           tokenNumber: payload.tokenNumber || 0,
           total: payload.total || 0,
           status: status,
+          tableLabel: payload.tableLabel ?? null,
           timestamp: new Date(),
         };
         setNotifications(prev => [newNotif, ...prev]);
@@ -370,7 +467,10 @@ export default function CounterPage() {
             if (d.token) {
               const entry: QueueEntry = {
                 id: d.token.id, tokenNumber: d.token.tokenNumber,
-                status: d.token.status as TokenStatus, order: d.token.order, expanded: true,
+                status: d.token.status as TokenStatus,
+                // Dine-in table: from the token API, else from the broadcast.
+                order: { ...d.token.order, tableLabel: d.token.order?.tableLabel ?? payload.tableLabel ?? null },
+                expanded: true,
               };
               setQueue(prev => [entry, ...prev]);
               // Owner wants every confirmed bill printed: an incoming customer
@@ -385,7 +485,10 @@ export default function CounterPage() {
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, []);
+    // printEntry reads printer / bridge / shop details through refs, so the
+    // handler stays correct without re-subscribing on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopSlug]);
 
   const CATS = useMemo(() => {
     const cats = Array.from(new Set(dbMenuItems.map(m => m.category)));
@@ -420,6 +523,28 @@ export default function CounterPage() {
     paymentMethod: string;
     note: string;
     orderId?: string;
+    /** Dine-in table label, printed on the bill when set. */
+    table?: string | null;
+  };
+
+  // Shop details for bills — read through refs so prints started from realtime
+  // handlers (created before settings loaded) still use this shop's details.
+  const billShop = () => {
+    const rs = receiptShopRef.current;
+    const sh = shopRef.current;
+    const shopName = rs?.shopName || sh?.name || "";
+    // FSSAI / GST: from settings; the original shop keeps its printed licence.
+    const isOriginal = sh?.slug === DEFAULT_SHOP_SLUG;
+    const fssai = rs?.fssaiNumber || (isOriginal ? "12424999000040" : "");
+    const gst = rs?.gstNumber || (fssai ? "Pending" : "");
+    return {
+      shopName,
+      localName: sh?.localName || "",
+      location: rs?.location || "",
+      licence: IS_DEMO_SHOP
+        ? "FSSAI: DEMO-LICENSE · GST: DEMO"
+        : [fssai && `FSSAI: ${fssai}`, gst && `GST: ${gst}`].filter(Boolean).join(" | "),
+    };
   };
 
   // Prints on this device's own connected printer when available. If not (e.g.
@@ -430,12 +555,15 @@ export default function CounterPage() {
   const doPrint = async (opts: BillOpts) => {
     const billRef = opts.orderId ? `ABH-${opts.orderId.slice(-8).toUpperCase()}` : `ABH-CTR-${String(opts.tokenNumber).padStart(4, "0")}`;
     const payLabel = opts.paymentMethod === "cash" ? "CASH" : opts.paymentMethod === "upi" ? "UPI" : opts.paymentMethod.toUpperCase();
+    const bs = billShop();
     const receipt: ReceiptData = {
-      shopName: "Nyahari",
-      sub: "Snacks Centre - Pune",
+      // Thermal printers can't print Devanagari etc. — fall back to the shop's English name.
+      shopName: isPrintable(bs.shopName) ? bs.shopName : isPrintable(shopRef.current?.name) ? shopRef.current!.name : "Bill",
+      sub: isPrintable(bs.location) ? bs.location : undefined,
       tokenNumber: opts.tokenNumber,
       billNo: billRef,
       dateTime: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: true }),
+      table: opts.table || null,
       note: opts.note || undefined,
       items: opts.items,
       total: opts.total,
@@ -452,7 +580,7 @@ export default function CounterPage() {
       }
     }
 
-    if (bridgeOnline && bridgeChannelRef.current) {
+    if (bridgeOnlineRef.current && bridgeChannelRef.current) {
       const job: PrintJob = { ...receipt, jobId: `${opts.orderId || opts.tokenNumber}-${Date.now()}` };
       bridgeChannelRef.current.send({ type: "broadcast", event: "job", payload: job });
       return;
@@ -462,7 +590,11 @@ export default function CounterPage() {
   };
 
   const printBill = (opts: BillOpts) => {
-    const { tokenNumber, items, total, paymentMethod, note: cNote, orderId } = opts;
+    const { tokenNumber, items, total, paymentMethod, note: cNote, orderId, table } = opts;
+    const bs = billShop();
+    // Big title: the shop's local-language name when it has one, then its full name.
+    const title = bs.localName || bs.shopName;
+    const subtitle = bs.localName && bs.shopName !== bs.localName ? bs.shopName : "";
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
     const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true });
@@ -471,7 +603,7 @@ export default function CounterPage() {
 
     const rows = items.map(it =>
       `<tr>
-        <td style="padding:2px 0;font-size:11px">${it.name}</td>
+        <td style="padding:2px 0;font-size:11px">${esc(it.name)}</td>
         <td style="text-align:center;font-size:11px">${it.qty}</td>
         <td style="text-align:right;font-size:11px">₹${it.price}</td>
         <td style="text-align:right;font-size:11px;font-weight:700">₹${it.price * it.qty}</td>
@@ -482,7 +614,7 @@ export default function CounterPage() {
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Bill #${tokenNumber} — Nyahari</title>
+<title>Bill #${tokenNumber}${bs.shopName ? ` — ${esc(bs.shopName)}` : ""}</title>
 <style>
   /* Thermal receipt CSS — works for 58mm and 80mm printers */
   @page { margin: 0; size: 58mm auto; }
@@ -516,9 +648,9 @@ export default function CounterPage() {
 </head>
 <body>
   <div class="center">
-    <div class="shop-name">न्याहारी</div>
-    <div class="shop-sub">Snacks Centre</div>
-    <div class="shop-sub">Pune, Maharashtra</div>
+    <div class="shop-name">${esc(title)}</div>
+    ${subtitle ? `<div class="shop-sub">${esc(subtitle)}</div>` : ""}
+    ${bs.location ? `<div class="shop-sub">${esc(bs.location)}</div>` : ""}
   </div>
   <hr class="divider-solid" />
 
@@ -527,7 +659,8 @@ export default function CounterPage() {
       <div style="font-size:9px;text-transform:uppercase;letter-spacing:1px">Show at Counter</div>
       <div class="bill-meta">Bill No: <b>${billRef}</b></div>
       <div class="bill-meta">${dateStr} · ${timeStr}</div>
-      ${cNote ? `<div class="bill-meta">Note: <b>${cNote}</b></div>` : ""}
+      ${table ? `<div style="font-size:12px;font-weight:900;margin-top:1mm;text-transform:uppercase">${esc(tableText(table))}</div>` : ""}
+      ${cNote ? `<div class="bill-meta">Note: <b>${esc(cNote)}</b></div>` : ""}
     </div>
     <div class="center">
       <div style="font-size:9px">TOKEN</div>
@@ -563,7 +696,7 @@ export default function CounterPage() {
   <hr class="divider" />
   <div class="center footer">
     <div>Thank you for visiting!</div>
-    <div>${IS_DEMO_SHOP ? "FSSAI: DEMO-LICENSE · GST: DEMO" : "FSSAI: 12424999000040 | GST: Pending"}</div>
+    ${bs.licence ? `<div>${esc(bs.licence)}</div>` : ""}
     <div class="live-time">Printed: ${timeStr}</div>
   </div>
 </body>
@@ -611,6 +744,7 @@ export default function CounterPage() {
       total,
       paymentMethod: pay.toLowerCase(),
       note,
+      table: selectedTable?.label ?? null,
     };
     // Counter UPI → awaiting_payment so staff shows QR & confirms
     const apiPaymentMethod = pay === "UPI" ? "counter_upi_pending" : pay.toLowerCase();
@@ -622,6 +756,7 @@ export default function CounterPage() {
           items: cartItems.map(i => ({ id: i.id, qty: i.qty, price: i.price })),
           paymentMethod: apiPaymentMethod,
           mobile: note || null,
+          ...(selectedTable ? { tableId: selectedTable.id } : {}),
         }),
       });
       const data = await res.json();
@@ -640,10 +775,13 @@ export default function CounterPage() {
         setOrderPlaced(false);
         setCart({});
         setNote("");
+        setTableId("");
         setIssuedToken(null);
         setPay("UPI");
       }, 3000);
     } catch (e) {
+      // A table may have been switched off meanwhile — refresh the list.
+      if (selectedTable) loadTables();
       // No fake token fallback — surface the real failure so staff can retry.
       alert(`Could not place order: ${e instanceof Error ? e.message : "please try again"}`);
     } finally {
@@ -683,6 +821,7 @@ export default function CounterPage() {
       paymentMethod: paymentMethod || entry.order.paymentMethod || "cash",
       note: entry.order.mobile || "",
       orderId: entry.order.id,
+      table: entry.order.tableLabel ?? null,
     });
   };
 
@@ -858,6 +997,9 @@ export default function CounterPage() {
                   </div>
                   <div className="px-2.5 py-2">
                     <p className="font-bold text-[var(--maroon-deep)] text-xs leading-tight line-clamp-1">{item.name}</p>
+                    {item.localName && (
+                      <p className="text-[10px] text-[var(--muted-warm)] leading-normal line-clamp-1">{item.localName}</p>
+                    )}
                     <p className="text-[var(--amber-brand)] font-bold text-xs mt-0.5">₹{item.price}</p>
                   </div>
                 </button>
@@ -926,6 +1068,27 @@ export default function CounterPage() {
                 >{p === "Cash" ? "💵 Cash" : "📱 UPI"}</button>
               ))}
             </div>
+            {/* Dine-in table (only for shops that have tables) */}
+            {tables.length > 0 && (
+              <label className="flex items-center gap-2">
+                <span className="shrink-0 text-xs font-semibold text-[var(--muted-warm)]">🪑 Table</span>
+                <select
+                  value={selectedTable ? tableId : ""}
+                  onChange={e => setTableId(e.target.value)}
+                  aria-label="Serve to table"
+                  className="flex-1 min-w-0 h-9 px-2 rounded-lg text-sm border bg-[#FAFAF8] text-[var(--ink)] focus:border-[var(--amber-brand)] focus:ring-2 focus:ring-[var(--amber-brand)]/10 outline-none transition"
+                  style={{
+                    borderColor: selectedTable ? "var(--amber-brand)" : "#E8E2DA",
+                    fontWeight: selectedTable ? 700 : 400,
+                  }}
+                >
+                  <option value="">Takeaway / counter</option>
+                  {tables.map(t => (
+                    <option key={t.id} value={t.id}>{t.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {/* Note + Receipt toggle — same row, half/half */}
             <div className="flex gap-2">
               <input value={note} onChange={e => setNote(e.target.value)}
@@ -964,7 +1127,7 @@ export default function CounterPage() {
               }}
             >
               {orderPlaced ? (
-                <><Check size={16} /> Token #{String(issuedToken).padStart(3, "0")} Issued!{printReceipt ? " 🖨️" : ""}</>
+                <><Check size={16} /> Token #{String(issuedToken).padStart(3, "0")} Issued!{selectedTable ? ` · ${selectedTable.label}` : ""}{printReceipt ? " 🖨️" : ""}</>
               ) : orderLoading ? (
                 <><Loader2 size={15} className="animate-spin" /> Saving…</>
               ) : (
@@ -1028,6 +1191,7 @@ export default function CounterPage() {
                           <p className="text-[10px] text-[var(--muted-warm)] capitalize">{entry.order.paymentMethod.replace("_", " ")}</p>
                         )}
                       </div>
+                      {entry.order.tableLabel && <TableChip label={entry.order.tableLabel} size="md" />}
                       <span className="text-sm font-bold text-[var(--maroon-deep)]">₹{entry.order.total}</span>
                     </div>
 
@@ -1058,7 +1222,7 @@ export default function CounterPage() {
                                   value={IS_DEMO_SHOP
                                     // Demo shop: never render a payable UPI QR.
                                     ? `NYAHARI DEMO SHOP - sample QR for token #${entry.tokenNumber}. No real payment.`
-                                    : `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber} Nyahari`)}`}
+                                    : `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${entry.order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Token #${entry.tokenNumber}${upiNoteName ? ` ${upiNoteName}` : ""}`)}`}
                                   size={72}
                                   level="Q"
                                 />
@@ -1135,6 +1299,7 @@ export default function CounterPage() {
                         <span className="font-bold text-sm text-[var(--muted-warm)]">
                           #{String(entry.tokenNumber).padStart(3, "0")}
                         </span>
+                        {entry.order.tableLabel && <TableChip label={entry.order.tableLabel} />}
                         <span className="flex-1 text-xs text-[var(--muted-warm)] truncate">
                           {entry.order.items.map(i => `${i.menuItem.name} ×${i.qty}`).join(" · ")}
                         </span>
@@ -1160,8 +1325,9 @@ export default function CounterPage() {
           <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#F0EBE3]">
               <div>
-                <p className="font-display text-2xl font-bold text-[var(--maroon-deep)]">
+                <p className="font-display text-2xl font-bold text-[var(--maroon-deep)] flex items-center gap-2">
                   #{String(historyDetail.tokenNumber).padStart(3, "0")}
+                  {historyDetail.order.tableLabel && <TableChip label={historyDetail.order.tableLabel} size="md" />}
                 </p>
                 {isUnconfirmed(historyDetail)
                   ? <p className="text-xs text-red-500 font-semibold uppercase">Unconfirmed · payment not received</p>
@@ -1210,6 +1376,7 @@ export default function CounterPage() {
                       paymentMethod: historyDetail.order.paymentMethod || "cash",
                       note: historyDetail.order.mobile || "",
                       orderId: historyDetail.order.id,
+                      table: historyDetail.order.tableLabel ?? null,
                     })}
                     className="h-10 px-3 rounded-xl text-sm font-bold text-white flex items-center gap-1.5"
                     style={{ background: "#374151" }}
@@ -1329,13 +1496,13 @@ export default function CounterPage() {
                 </p>
                 <div className="flex items-center gap-3">
                   <div className="p-1.5 bg-white border border-[var(--border-warm)] rounded-lg shrink-0">
-                    <QRCode value={typeof window !== "undefined" ? `${window.location.origin}/print-connect` : "/print-connect"} size={64} />
+                    <QRCode value={typeof window !== "undefined" ? `${window.location.origin}${printConnectPath}` : printConnectPath} size={64} />
                   </div>
                   <div className="min-w-0">
                     <p className="text-[10px] text-[var(--muted-warm)] break-all">
-                      {typeof window !== "undefined" ? `${window.location.origin}/print-connect` : "/print-connect"}
+                      {typeof window !== "undefined" ? `${window.location.origin}${printConnectPath}` : printConnectPath}
                     </p>
-                    <a href="/print-connect" target="_blank" rel="noopener noreferrer"
+                    <a href={printConnectPath} target="_blank" rel="noopener noreferrer"
                       className="inline-block mt-1 text-xs font-bold text-[var(--brown)] hover:underline">
                       Open on this device →
                     </a>
@@ -1423,6 +1590,7 @@ export default function CounterPage() {
                       }`}>
                         {n.status === "awaiting_payment" ? "Unpaid Bill" : "Paid Order"}
                       </span>
+                      {n.tableLabel && <TableChip label={n.tableLabel} />}
                     </div>
                     <p className="text-[10px] text-[var(--muted-warm)] mt-1">
                       Total: <span className="font-bold text-[var(--maroon-deep)]">₹{n.total}</span>

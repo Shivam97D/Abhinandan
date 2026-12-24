@@ -5,6 +5,7 @@ import { Search, Loader2, X, Receipt } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { BottomNav } from "@/components/BottomNav";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useStaffShop } from "@/lib/shopClient";
 
 type RawOrder = {
   id: string;
@@ -14,6 +15,7 @@ type RawOrder = {
   total: number;
   paymentMethod: string | null;
   createdAt: string;
+  tableLabel?: string | null; // dine-in table (null = counter / takeaway)
   items: { qty: number; price: number; menuItem: { name: string; section: string } }[];
   token?: { status: string; id: string } | null;
 };
@@ -32,7 +34,11 @@ type DisplayOrder = {
   time: string;
   rawDate: Date;
   createdAt: string;
+  table: string | null;
 };
+
+/** This shop's name + location for the bill (from /api/settings). */
+type BillShop = { name: string; location: string };
 
 type Period = "Today" | "Week" | "Month";
 
@@ -67,7 +73,15 @@ function periodStart(p: Period): Date {
 }
 
 // ── Bill Modal ──────────────────────────────────────────────────────────────
-function BillModal({ order, onClose }: { order: DisplayOrder; onClose: () => void }) {
+function TableChip({ label }: { label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap bg-[var(--maroon-deep)] text-[var(--gold-pale)]">
+      🪑 {label}
+    </span>
+  );
+}
+
+function BillModal({ order, shop, onClose }: { order: DisplayOrder; shop: BillShop; onClose: () => void }) {
   const dateStr = new Date(order.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   const timeStr = new Date(order.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
   const isCounter = order.source === "counter" || order.paymentMethod.toLowerCase().includes("counter");
@@ -96,8 +110,8 @@ function BillModal({ order, onClose }: { order: DisplayOrder; onClose: () => voi
             <p className="text-[10px] uppercase tracking-widest font-bold text-white/70 leading-none mb-0.5">
               {isCounter ? "Counter Order" : "Customer App Order"}
             </p>
-            <p className="text-white text-sm font-bold">Nyahari Tea & Snacks Centre</p>
-            <p className="text-white/60 text-[10px] mt-0.5">Pune, Maharashtra</p>
+            <p className="text-white text-sm font-bold">{shop.name}</p>
+            {shop.location && <p className="text-white/60 text-[10px] mt-0.5">{shop.location}</p>}
           </div>
           <div className="text-right">
             <p className="text-[10px] text-white/60 uppercase tracking-widest mb-0.5">Token</p>
@@ -113,6 +127,12 @@ function BillModal({ order, onClose }: { order: DisplayOrder; onClose: () => voi
             <p className="text-[9px] text-[#9C7A6A] uppercase tracking-widest">Bill No.</p>
             <p className="text-xs font-mono font-bold text-[#4A1414]">{billRef(order.id)}</p>
           </div>
+          {order.table && (
+            <div className="text-center">
+              <p className="text-[9px] text-[#9C7A6A] uppercase tracking-widest">Serve to</p>
+              <TableChip label={order.table} />
+            </div>
+          )}
           <div className="text-right">
             <p className="text-[9px] text-[#9C7A6A] uppercase tracking-widest">Date & Time</p>
             <p className="text-xs font-semibold text-[#4A1414]">{dateStr} · {timeStr}</p>
@@ -180,7 +200,7 @@ function BillModal({ order, onClose }: { order: DisplayOrder; onClose: () => voi
         {/* Footer */}
         <div className="px-4 pb-4 bg-white text-center border-t border-dashed border-[#E8D5C4] pt-3">
           <p className="text-[10px] text-[#9C7A6A]">Thank you for ordering! 🙏</p>
-          <p className="text-[9px] text-[#C4A882] mt-0.5">Nyahari Tea & Snacks Centre · Pune, Maharashtra</p>
+          <p className="text-[9px] text-[#C4A882] mt-0.5">{[shop.name, shop.location].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
     </div>
@@ -197,6 +217,20 @@ export default function OrdersPage() {
   const [status, setStatus]       = useState("All");
   const [period, setPeriod]       = useState<Period>("Today");
   const [viewOrder, setViewOrder] = useState<DisplayOrder | null>(null);
+
+  // Shop details shown on the bill: this shop's settings, else its name.
+  const staffShop = useStaffShop();
+  const [settingsShop, setSettingsShop] = useState<{ shopName?: string; location?: string } | null>(null);
+  useEffect(() => {
+    fetch("/api/settings")
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d?.settings) setSettingsShop({ shopName: d.settings.shopName, location: d.settings.location }); })
+      .catch(() => {});
+  }, []);
+  const billShop: BillShop = {
+    name: settingsShop?.shopName || staffShop?.name || "",
+    location: settingsShop?.location || "",
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -218,6 +252,7 @@ export default function OrdersPage() {
           time: new Date(o.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
           rawDate: new Date(o.createdAt),
           createdAt: o.createdAt,
+          table: o.tableLabel ?? null,
         })));
       })
       .catch(() => {})
@@ -228,7 +263,8 @@ export default function OrdersPage() {
     const ps = periodStart(period);
     return rawOrders.filter(o => {
       const matchPeriod  = o.rawDate >= ps;
-      const matchSearch  = o.token.includes(search) || o.itemSummary.toLowerCase().includes(search.toLowerCase());
+      const q = search.toLowerCase();
+      const matchSearch  = o.token.includes(search) || o.itemSummary.toLowerCase().includes(q) || (!!o.table && o.table.toLowerCase().includes(q));
       const matchSource  = source === "All" || o.source === source.toLowerCase();
       const matchStatus  = status === "All" || o.status === status;
       return matchPeriod && matchSearch && matchSource && matchStatus;
@@ -314,6 +350,7 @@ export default function OrdersPage() {
                         <td className="px-4 py-3">
                           <p className="font-mono font-bold text-[var(--maroon-deep)]">{o.token}</p>
                           <p className="text-[10px] text-[var(--muted-warm)] font-mono">{billRef(o.id)}</p>
+                          {o.table && <div className="mt-1"><TableChip label={o.table} /></div>}
                         </td>
                         <td className="px-4 py-3">
                           <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${o.source === "counter" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>
@@ -354,7 +391,7 @@ export default function OrdersPage() {
       <BottomNav />
 
       {/* Bill modal */}
-      {viewOrder && <BillModal order={viewOrder} onClose={() => setViewOrder(null)} />}
+      {viewOrder && <BillModal order={viewOrder} shop={billShop} onClose={() => setViewOrder(null)} />}
     </div>
   );
 }

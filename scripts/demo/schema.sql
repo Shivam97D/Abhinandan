@@ -5,6 +5,7 @@
 -- Generated from prisma/schema.prisma with:
 --   npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script
 -- Regenerate (and drop the "public" CREATE SCHEMA line) whenever the Prisma schema changes.
+-- An existing demo schema is brought up to date by scripts/shops/sync-schemas.ts instead.
 
 
 -- CreateEnum
@@ -54,6 +55,8 @@ CREATE TABLE "MenuItem" (
     "category" TEXT NOT NULL,
     "available" BOOLEAN NOT NULL DEFAULT true,
     "imageUrl" TEXT,
+    "localName" TEXT,
+    "description" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -70,6 +73,8 @@ CREATE TABLE "Order" (
     "mobile" TEXT,
     "tokenNumber" INTEGER,
     "sessionId" TEXT,
+    "tableId" TEXT,
+    "tableLabel" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "Order_pkey" PRIMARY KEY ("id")
@@ -155,6 +160,18 @@ CREATE TABLE "ShopSettings" (
     CONSTRAINT "ShopSettings_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "DiningTable" (
+    "id" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "active" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "DiningTable_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_phone_key" ON "User"("phone");
 
@@ -169,6 +186,12 @@ CREATE UNIQUE INDEX "Token_date_tokenNumber_key" ON "Token"("date", "tokenNumber
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Payment_orderId_key" ON "Payment"("orderId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "DiningTable_label_key" ON "DiningTable"("label");
+
+-- AddForeignKey
+ALTER TABLE "Order" ADD CONSTRAINT "Order_tableId_fkey" FOREIGN KEY ("tableId") REFERENCES "DiningTable"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "OrderItem" ADD CONSTRAINT "OrderItem_orderId_fkey" FOREIGN KEY ("orderId") REFERENCES "Order"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -208,4 +231,5 @@ ALTER TABLE "OrderItem" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Payment" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "TeaQuickEntry" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "ShopSettings" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "DiningTable" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "DemoMeta" ENABLE ROW LEVEL SECURITY;

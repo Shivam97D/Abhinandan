@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withShop } from "@/lib/shopRoute";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin } from "@/lib/supabase";
-import { IS_DEMO_SHOP, TENANT, authRole, authTenant, loginEmail } from "@/lib/demoShop";
+import { IS_DEMO_SHOP, TENANT, authRole, authShop, authTenant, loginEmail } from "@/lib/demoShop";
+import { currentShop } from "@/lib/shopContext";
 
 // The demo shop's staff list is read-only: its three logins are shared by every
 // visitor, and creating/deleting Supabase accounts from a public page is not allowed.
@@ -12,24 +14,34 @@ function demoLocked() {
   );
 }
 
-/** Only auth accounts belonging to this deployment's shop (live vs demo) may be touched. */
-async function isThisShopsAuthUser(supabaseId: string): Promise<boolean> {
-  const { data } = await supabaseAdmin.auth.admin.getUserById(supabaseId);
-  return !!data?.user && authTenant(data.user) === TENANT;
+/** The shop this request is for (withShop() has set it). */
+function shopSlug(): string {
+  return currentShop()!.slug;
 }
 
-export async function GET() {
+/** An auth account belongs to this shop: same deployment (live vs demo) AND same shop. */
+function inThisShop(a: { app_metadata?: Record<string, unknown> | null }): boolean {
+  return authTenant(a) === TENANT && authShop(a) === shopSlug();
+}
+
+/** Only auth accounts belonging to this shop may be touched. */
+async function isThisShopsAuthUser(supabaseId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin.auth.admin.getUserById(supabaseId);
+  return !!data?.user && inThisShop(data.user);
+}
+
+export const GET = withShop("staff", async () => {
   try {
     const [users, { data: authData }] = await Promise.all([
       prisma.user.findMany({
         orderBy: { createdAt: "asc" },
         include: { _count: { select: { teaEntries: true } } },
       }),
-      supabaseAdmin.auth.admin.listUsers({ perPage: 200 }),
+      supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }),
     ]);
 
-    // The Supabase project is shared with the demo shop: only list this shop's accounts.
-    const authUsers = (authData?.users ?? []).filter((a) => authTenant(a) === TENANT);
+    // One Supabase project serves every shop (and the demo): only list this shop's accounts.
+    const authUsers = (authData?.users ?? []).filter(inThisShop);
 
     // Augment DB users with their email from Supabase Auth
     const staff = users.map((u) => {
@@ -54,9 +66,9 @@ export async function GET() {
     console.error("[GET /api/staff]", e);
     return NextResponse.json({ error: "Failed to fetch staff" }, { status: 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = withShop("staff", async (req: NextRequest) => {
   if (IS_DEMO_SHOP) return demoLocked();
   try {
     const body = await req.json();
@@ -86,7 +98,7 @@ export async function POST(req: NextRequest) {
         email,
         password,
         email_confirm: true,
-        app_metadata: { role, tenant: TENANT },
+        app_metadata: { role, tenant: TENANT, shop: shopSlug() },
         user_metadata: { role, name },
       });
       if (authError) return NextResponse.json({ error: authError.message }, { status: 400 });
@@ -97,7 +109,7 @@ export async function POST(req: NextRequest) {
       }
       // Grant the role: app_metadata is what access control reads.
       await supabaseAdmin.auth.admin.updateUserById(supabaseId, {
-        app_metadata: { role, tenant: TENANT },
+        app_metadata: { role, tenant: TENANT, shop: shopSlug() },
         user_metadata: { role, name },
       }).catch(() => {});
     }
@@ -117,9 +129,9 @@ export async function POST(req: NextRequest) {
     console.error("[POST /api/staff]", e);
     return NextResponse.json({ error: "Failed to create staff" }, { status: 500 });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
+export const PATCH = withShop("staff", async (req: NextRequest) => {
   if (IS_DEMO_SHOP) return demoLocked();
   try {
     const body = await req.json();
@@ -146,7 +158,7 @@ export async function PATCH(req: NextRequest) {
     // Sync role to Supabase Auth metadata
     if (role && user.supabaseId) {
       await supabaseAdmin.auth.admin.updateUserById(user.supabaseId, {
-        app_metadata: { role, tenant: TENANT },
+        app_metadata: { role, tenant: TENANT, shop: shopSlug() },
         user_metadata: { role, name: user.name },
       }).catch(() => {});
     }
@@ -156,9 +168,9 @@ export async function PATCH(req: NextRequest) {
     console.error("[PATCH /api/staff]", e);
     return NextResponse.json({ error: "Failed to update staff" }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
+export const DELETE = withShop("staff", async (req: NextRequest) => {
   if (IS_DEMO_SHOP) return demoLocked();
   try {
     const { searchParams } = new URL(req.url);
@@ -178,4 +190,4 @@ export async function DELETE(req: NextRequest) {
     console.error("[DELETE /api/staff]", e);
     return NextResponse.json({ error: "Failed to delete staff" }, { status: 500 });
   }
-}
+});

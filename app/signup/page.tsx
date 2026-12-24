@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from "react";
+import { useCustomerShop, useShopInfo } from "@/lib/shopClient";
 import Link from "next/link";
 import { Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { TeaCupIcon } from "@/components/Logo";
@@ -30,6 +31,9 @@ function DemoSignupNotice() {
 }
 
 function SignupForm() {
+  // The owner's signup link names the shop: /signup?shop=<slug>.
+  const { shop } = useCustomerShop();
+  const shopInfo = useShopInfo(shop);
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -46,7 +50,7 @@ function SignupForm() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, username, password }),
+        body: JSON.stringify({ name, username, password, shop }),
       });
       const d = await res.json();
       if (!res.ok) { setError(d.error || "Could not create account"); return; }
@@ -63,8 +67,13 @@ function SignupForm() {
       <div className="w-full max-w-[380px]">
         <div className="flex items-center gap-3 mb-8 justify-center">
           <TeaCupIcon className="w-9 h-9 text-[var(--amber-brand)]" />
-          <span className="font-bold text-2xl text-[var(--maroon-deep)]" style={{ fontFamily: "var(--font-deva, serif)" }}>न्याहारी</span>
+          <span className="font-bold text-2xl text-[var(--maroon-deep)]" style={{ fontFamily: "var(--font-deva, serif)" }}>{shopInfo?.localName || shopInfo?.name || "\u00A0"}</span>
         </div>
+        {shopInfo && (
+          <p className="-mt-6 mb-6 text-center text-xs text-[var(--muted-warm)]">
+            Staff signup for <span className="font-semibold text-[var(--brown)]">{shopInfo.name}</span>
+          </p>
+        )}
 
         {done ? (
           <div className="text-center bg-white border border-[var(--border-warm)] rounded-2xl p-8">

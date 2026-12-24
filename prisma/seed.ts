@@ -6,7 +6,12 @@ import { PrismaClient } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { Pool } from 'pg'
 
-const pool = new Pool({ connectionString: process.env.DIRECT_URL, ssl: { rejectUnauthorized: false } })
+const directUrl = process.env.DIRECT_URL!
+// Hosted Postgres needs TLS; a local test database (Supabase CLI) has none.
+const pool = new Pool({
+  connectionString: directUrl,
+  ssl: /@(127\.0\.0\.1|localhost)[:/]/.test(directUrl) ? false : { rejectUnauthorized: false },
+})
 const adapter = new PrismaPg(pool)
 const prisma = new PrismaClient({ adapter })
 

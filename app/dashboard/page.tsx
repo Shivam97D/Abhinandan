@@ -15,6 +15,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { createClient } from "@/utils/supabase/client";
 import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { rt } from "@/lib/demoShop";
+import { useStaffShop } from "@/lib/shopClient";
 
 const MAROON  = "#4A1414";
 
@@ -96,8 +97,9 @@ type AnalyticsData = {
   peakHour: string;
   peakHourCount: number;
   pendingTokenCount: number;
-  liveQueue: { id: string; tokenNumber: number; status: string; paymentMethod: string | null; total: number; items: string }[];
-  recentOrders: { id: string; tokenNumber: string; source: string; items: string; amount: number; paymentMethod: string; status: string; tokenStatus: string | null; time: string }[];
+  // tableLabel: dine-in table (null / absent = counter / takeaway)
+  liveQueue: { id: string; tokenNumber: number; status: string; paymentMethod: string | null; total: number; items: string; tableLabel?: string | null }[];
+  recentOrders: { id: string; tokenNumber: string; source: string; items: string; amount: number; paymentMethod: string; status: string; tokenStatus: string | null; time: string; tableLabel?: string | null }[];
   insights: string[];
   yesterdayRevenue: number | null;
   revenueVsYesterday: { amount: number; positive: boolean } | null;
@@ -126,8 +128,18 @@ type OrderNotification = {
   tokenNumber: number;
   total: number;
   status: string;
+  tableLabel?: string | null;
   timestamp: Date;
 };
+
+/** Dine-in table chip (brand colours). */
+function TableChip({ label }: { label: string }) {
+  return (
+    <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold whitespace-nowrap bg-[var(--maroon-deep)] text-[var(--gold-pale)]">
+      🪑 {label}
+    </span>
+  );
+}
 
 export default function Dashboard() {
   const [now, setNow] = useState<Date | null>(null);
@@ -141,6 +153,8 @@ export default function Dashboard() {
   const [paidSound, setPaidSound] = useState<"ding-dong" | "high-chime" | "tri-tone">("ding-dong");
   const [unpaidSound, setUnpaidSound] = useState<"ding-dong" | "high-chime" | "tri-tone">("tri-tone");
   const [notifications, setNotifications] = useState<OrderNotification[]>([]);
+  const shop = useStaffShop();
+  const shopSlug = shop?.slug ?? null;
 
   useEffect(() => {
     const savedPaid = localStorage.getItem("counter-paid-sound");
@@ -197,10 +211,12 @@ export default function Dashboard() {
     loadData(p, false);
   };
 
+  // Live updates on this shop's tokens channel, once the shop is known.
   useEffect(() => {
+    if (!shopSlug) return;
     const supabase = createClient();
     const channel = supabase
-      .channel(rt("tokens"))
+      .channel(rt("tokens", shopSlug))
       .on("broadcast", { event: "token_update" }, () => {
         loadData(period, false);
       })
@@ -220,6 +236,7 @@ export default function Dashboard() {
           tokenNumber: payload.tokenNumber || 0,
           total: payload.total || 0,
           status: status,
+          tableLabel: payload.tableLabel ?? null,
           timestamp: new Date(),
         };
         setNotifications(prev => [newNotif, ...prev]);
@@ -228,7 +245,7 @@ export default function Dashboard() {
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [period, loadData]);
+  }, [period, loadData, shopSlug]);
 
   const paymentData = Object.entries(data.paymentSplit).map(([name, value], i) => ({
     name, value, color: i % 2 === 0 ? MAROON : AMBER,
@@ -245,7 +262,8 @@ export default function Dashboard() {
 
   const shareReport = () => {
     const dateStr = now ? now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "—";
-    const text = `*Nyahari ${period} Summary*\n📅 ${dateStr}\n\n💰 Revenue: ₹${data.totalRevenue.toLocaleString("en-IN")}\n📦 Orders: ${data.orderCount} (Avg ₹${data.avgOrder})\n🏆 Top Item: ${data.topItems[0]?.name ?? "—"} (${data.topItems[0]?.qty ?? 0} units)\n⏰ Peak Hour: ${data.peakHour}\n\n_Sent from Nyahari App_`;
+    const shopName = shop?.name || "Shop";
+    const text = `*${shopName} ${period} Summary*\n📅 ${dateStr}\n\n💰 Revenue: ₹${data.totalRevenue.toLocaleString("en-IN")}\n📦 Orders: ${data.orderCount} (Avg ₹${data.avgOrder})\n🏆 Top Item: ${data.topItems[0]?.name ?? "—"} (${data.topItems[0]?.qty ?? 0} units)\n⏰ Peak Hour: ${data.peakHour}\n\n_Sent from ${shopName} App_`;
     if (navigator.share) navigator.share({ text });
     else navigator.clipboard.writeText(text);
   };
@@ -349,6 +367,7 @@ export default function Dashboard() {
                               }`}>
                                 {n.status === "awaiting_payment" ? "Unpaid Bill" : "Paid Order"}
                               </span>
+                              {n.tableLabel && <TableChip label={n.tableLabel} />}
                             </div>
                             <p className="text-xs text-[var(--muted-warm)] mt-1">
                               Total: <span className="font-bold text-[var(--maroon-deep)]">₹{n.total}</span>
@@ -579,6 +598,7 @@ export default function Dashboard() {
                     className={`shrink-0 px-4 py-2 rounded-lg font-bold text-sm ${TOKEN_STATUS_COLORS[t.status] ?? "bg-gray-100 text-gray-700"}`}>
                     <span className="font-mono">#{String(t.tokenNumber).padStart(3, "0")}</span>
                     <span className="ml-1.5 text-xs capitalize">{t.status.replace("_", " ")}</span>
+                    {t.tableLabel && <span className="ml-1.5 text-xs">🪑 {t.tableLabel}</span>}
                   </span>
                 ))}
               </div>
@@ -659,7 +679,12 @@ export default function Dashboard() {
                   ) : (
                     data.recentOrders.map((o) => (
                       <tr key={o.id} className="border-t border-[var(--border-warm)] hover:bg-[var(--hover-warm)] transition-colors">
-                        <td className="px-4 py-3 font-mono font-bold text-[var(--maroon-deep)]">{o.tokenNumber}</td>
+                        <td className="px-4 py-3 font-mono font-bold text-[var(--maroon-deep)]">
+                          <span className="flex items-center gap-1.5">
+                            {o.tokenNumber}
+                            {o.tableLabel && <TableChip label={o.tableLabel} />}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-[var(--ink)] capitalize">{o.source}</td>
                         <td className="px-4 py-3 text-[var(--muted-warm)] max-w-[180px] truncate">{o.items}</td>
                         <td className="px-4 py-3 font-semibold text-[var(--ink)]">₹{o.amount}</td>

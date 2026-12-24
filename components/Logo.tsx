@@ -1,5 +1,7 @@
-import type { SVGProps } from "react";
+"use client";
+import { useEffect, useState, type SVGProps } from "react";
 import Link from "next/link";
+import { fetchMe, type ShopInfo } from "@/lib/shopClient";
 
 export function TeaCupIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
@@ -28,18 +30,45 @@ type LogoProps = {
   size?: number;
   withCup?: boolean;
   href?: string;
+  /**
+   * Whose name to show. Customer pages pass the shop from their URL; leave it
+   * out on staff pages to show the signed-in account's shop.
+   */
+  shop?: ShopInfo | null;
 };
 
-export function Logo({ variant = "dark", size = 32, withCup = true, href }: LogoProps) {
+const HAS_DEVANAGARI = /[\u0900-\u097F]/;
+
+/** The shop's display name: its local-language name if it has one. */
+export function shopDisplayName(shop: ShopInfo | null | undefined): string {
+  return shop?.localName || shop?.name || "";
+}
+
+export function Logo({ variant = "dark", size = 32, withCup = true, href, shop }: LogoProps) {
   const color = variant === "light" ? "text-[var(--gold-pale)]" : "text-[var(--maroon-deep)]";
+  const [ownShop, setOwnShop] = useState<ShopInfo | null>(null);
+  useEffect(() => {
+    if (shop !== undefined) return;
+    let live = true;
+    fetchMe().then((d) => { if (live) setOwnShop(d.shop ?? null); });
+    return () => { live = false; };
+  }, [shop]);
+  const label = shopDisplayName(shop !== undefined ? shop : ownShop);
+  const deva = HAS_DEVANAGARI.test(label);
   const inner = (
-    <div className={`flex items-center gap-2 ${color}`}>
-      {withCup && <TeaCupIcon style={{ width: size, height: size }} />}
+    <div className={`flex items-center gap-2 min-w-0 ${color}`}>
+      {withCup && <TeaCupIcon style={{ width: size, height: size, flexShrink: 0 }} />}
       <span
-        className="font-bold leading-none"
-        style={{ fontFamily: "var(--font-deva, 'Noto Serif Devanagari', serif)", fontSize: size * 0.85 }}
+        // Padding (offset by negative margin) gives Devanagari marks above the
+        // headline (ॉ, े, ी) room inside the clipped box, so they aren't cut off.
+        className="font-bold leading-none truncate py-[0.25em] -my-[0.25em]"
+        style={{
+          fontFamily: deva ? "var(--font-deva, 'Noto Serif Devanagari', serif)" : undefined,
+          fontSize: size * (deva ? 0.85 : 0.72),
+          minHeight: size * 0.85,
+        }}
       >
-        न्याहारी
+        {label || "\u00A0"}
       </span>
     </div>
   );

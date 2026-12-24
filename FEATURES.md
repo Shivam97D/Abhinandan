@@ -183,6 +183,26 @@
 | DM10 | Daily DB keep-alive (private Vercel Schedule `db-keepalive`, 04:30 IST) | — | ✅ Done | Stops the free Supabase project pausing (cause of the Dec 2026 outage); on the demo also runs the daily restore |
 | DM11 | Row-level security on every table | — | ✅ Done | Supabase Data API exposed `public` tables to the browser anon key; RLS on, no policies (Prisma as owner unaffected) |
 
+## MULTI-SHOP CONSOLE & DINE-IN TABLES (live deployment, one URL)
+
+| # | Feature | User | Status | Remarks |
+|---|---------|------|--------|---------|
+| MS1 | Several shops on one site, each with every feature (POS, kitchen, customer menu, orders, reports, staff, settings) | Owner | ✅ Done | One Postgres schema per shop (`public` = Nyahari, `shop_<slug>` = others), registry `platform."Shop"`; every API runs inside the request's shop |
+| MS2 | Staff sign in once and land in their own shop | Staff | ✅ Done | Shop in `app_metadata.shop` (server-only); middleware strips client shop/role headers and sets verified ones; spoofed header/param tested → still own shop |
+| MS3 | Customer links carry the shop: `/order?shop=<slug>` | Customer | ✅ Done | No `?shop=` = Nyahari, so every printed QR keeps working |
+| MS4 | Platform admin: shop switcher in the sidebar + "All shops" page (`/admin`) with live numbers | Admin | ✅ Done | `app_metadata.platformAdmin`; switch = httpOnly cookie, honoured only for the platform admin |
+| MS5 | Provision a shop from a JSON file (`scripts/shops/create-shop.ts`) | Admin | ✅ Done | Schema + RLS, registry, settings, tables, menu, logins; re-runnable, never overwrites the owner's changes; passwords go to a file outside the repo |
+| MS6 | Schema sync for demo + shop schemas (`scripts/shops/sync-schemas.ts`) | Admin | ✅ Done | Additive only; DROP statements are never applied without `--allow-drop` |
+| MS7 | Shop-scoped staff signup link (`/signup?shop=<slug>`, shown on Staff page) | Owner | ✅ Done | New account waits in that shop's Pending list only |
+| MS8 | Hotel Swarajya (हॉटेल स्वराज्य) onboarded | Owner | ✅ Done | 68 menu items (Marathi names, thali contents), 5 tables, owner/POS/kitchen logins. 5 banner thalis hidden until the owner sets prices; owner adds UPI id |
+| TB1 | Tables page (`/tables`): add, rename, pause, reorder, delete; QR per table; print QR cards | Owner | ✅ Done | QR = `/order?shop=<slug>&table=<id>`; renaming keeps the QR valid |
+| TB2 | Table QR order is tagged with its table | Customer | ✅ Done | Banner "Table 3 — your order will be served to this table"; paused/unknown table → warning + counter order; server re-checks |
+| TB3 | Table shown on POS queue, kitchen card (big strip + All/Tables/Counter filter), orders, dashboard, receipts | Staff | ✅ Done | Order keeps a `tableLabel` snapshot, so history survives a renamed/deleted table |
+| TB4 | POS can assign a counter order to a table | POS | ✅ Done | "Takeaway / counter" by default; hidden when the shop has no tables |
+| TB5 | Menu items: local-language name + description | Owner | ✅ Done | Shown on customer menu, POS tiles, owner menu |
+| TB6 | "Pay via UPI" only once the shop has its own UPI id | Customer | ✅ Done | Previously fell back to a placeholder id; now counter payment only until set |
+| TB7 | Live login page: one-tap demo role cards (open the demo already signed in via `?as=`) | Prospect | ✅ Done | Includes "Customer at Table 2" |
+
 ## REPORTING & ANALYTICS
 
 | # | Feature | User | Status | Remarks |
